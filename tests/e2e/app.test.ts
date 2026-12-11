@@ -3,7 +3,8 @@
 // to the secret by QR and by typing, and the passphrase split works end to end.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Browser, Page } from "playwright-core";
 import {
   APP_URL,
@@ -93,7 +94,7 @@ describe("no network", () => {
     );
     await page.getByRole("tab", { name: "Verify" }).click();
     const verify = (await page.locator("#panel-verify").textContent()) ?? "";
-    expect(verify).toContain("The browser is refusing every request this page tries to make");
+    expect(verify).toContain("The browser is refusing the requests this page tries to make");
     expect(verify).toContain("request to an outside host was refused");
     expect(verify).toContain("image load from an outside host was refused");
     expect(escapedRequests(traffic)).toEqual([]);
@@ -436,6 +437,118 @@ describe("viewport", () => {
       );
       expect({ tab, overflow }).toEqual({ tab, overflow: 0 });
     }
+    await page.close();
+  });
+});
+
+describe("round-2 review fixes", () => {
+  test("the header pill turns red when the page's own policy is loosened, even though probe.invalid is still blocked", async () => {
+    const html = readFileSync(join(import.meta.dir, "../../dist/crypt.html"), "utf8");
+    const weakened = html.replace("connect-src 'none'", "connect-src https://collector.example");
+    expect(weakened).not.toBe(html);
+    const copy = join(dir, "weakened.html");
+    writeFileSync(copy, weakened);
+    const { page } = await openApp(`file://${copy}`);
+    await page.waitForFunction(
+      () => document.querySelector(".pill")?.textContent !== "checking network…",
+      null,
+      {
+        timeout: 10_000,
+      },
+    );
+    expect(await page.locator(".pill").textContent()).toBe("NOT SANDBOXED");
+    await page.getByRole("tab", { name: "Verify" }).click();
+    expect(await page.locator("#panel-verify").textContent()).toContain("connect-src");
+    await page.close();
+  });
+
+  test("encrypting again with a result showing needs a second click, and changes nothing until then", async () => {
+    const { page } = await openApp();
+    const { words } = await encryptViaUi(page, { secret: "keep these words" });
+    await page.getByLabel("Paper", { exact: true }).selectOption("a4");
+    await page.getByRole("button", { name: "Encrypt", exact: true }).click();
+    await page.getByRole("button", { name: /NEW passphrase/ }).waitFor();
+    const unchanged = (await page.locator(".words li span").allTextContents()).map((w) => w.trim());
+    expect(unchanged).toEqual(words);
+    await page.getByRole("button", { name: /NEW passphrase/ }).click();
+    await page.waitForFunction(
+      (before) =>
+        [...document.querySelectorAll(".words li span")]
+          .map((e) => e.textContent?.trim())
+          .join(" ") !== before,
+      words.join(" "),
+      { timeout: 120_000 },
+    );
+    await page.close();
+  }, 240_000);
+
+  test("everything is forgotten after five idle minutes, and activity postpones it", async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
+    await page.clock.install();
+    await page.goto(APP_URL);
+    await page.getByRole("tab", { name: "Decrypt" }).click();
+    const phrase = page.getByPlaceholder("The passphrase words");
+    await phrase.fill("abacus abdomen");
+    expect(await phrase.inputValue()).toBe("abacus abdomen");
+    await page.clock.fastForward("04:00");
+    await phrase.press("x"); // activity: the countdown starts again
+    await phrase.press("Backspace");
+    await page.clock.fastForward("04:00");
+    expect(await phrase.inputValue()).toBe("abacus abdomen");
+    await page.clock.fastForward("02:00");
+    expect(await phrase.inputValue()).toBe("");
+    await page.close();
+  });
+
+  test("a masked passphrase is not spelled out in the page's hint text", async () => {
+    const { page } = await openApp();
+    await page.getByRole("tab", { name: "Decrypt" }).click();
+    await page.getByPlaceholder("The passphrase words").fill("zzzsecretword abacus");
+    const hint = (await page.locator("#panel-decrypt p.hint").allTextContents()).join(" ");
+    expect(hint).toContain("not on the EFF word list");
+    expect(hint).not.toContain("zzzsecretword");
+    await page.getByRole("button", { name: "Show" }).click();
+    expect((await page.locator("#panel-decrypt p.hint").allTextContents()).join(" ")).toContain(
+      "zzzsecretword",
+    );
+    await page.close();
+  });
+
+  test("a link can load a sheet but never plants a share", async () => {
+    const { page } = await openApp();
+    const { words } = await encryptViaUi(page, {
+      secret: "link test",
+      handling: "shares",
+      threshold: 2,
+      total: 3,
+    });
+    expect(words.length).toBeGreaterThan(0);
+    const dir3 = tempDir();
+    const pdf = await saveDownload(page, "Share 1 PDF", dir3);
+    const [png] = await pdfToPngs(pdf, dir3);
+    const code = (await decodeQrFromPng(browser, png as string)) as string;
+    expect(code).toMatch(/^[0-9A-Z]+$/);
+    const { page: fresh } = await openApp(`${APP_URL}#${code}`);
+    await fresh.getByText(/never loaded from a link/).waitFor();
+    expect(await fresh.getByText(/Shares? \d/).count()).toBe(0);
+    await Promise.all([page.close(), fresh.close()]);
+  }, 240_000);
+
+  test('the "Choose a photo" control is drawn as a button, like its neighbours', async () => {
+    const { page } = await openApp();
+    await page.getByRole("tab", { name: "Decrypt" }).click();
+    const style = (selector: string) =>
+      page
+        .locator(selector)
+        .first()
+        .evaluate((el) => {
+          const css = getComputedStyle(el);
+          return { border: css.borderTopWidth, pad: css.paddingLeft, cursor: css.cursor };
+        });
+    const photo = await style("label.button");
+    const add = await style("#panel-decrypt button");
+    expect(photo).toEqual(add);
+    expect(photo.border).not.toBe("0px");
     await page.close();
   });
 });

@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { sha256 } from "@noble/hashes/sha2.js";
 import {
   combineShares,
   PACKED_BYTES,
   packPassphrase,
   parseShare,
+  recoverPassphrase,
+  type Share,
   ShareError,
   splitSecret,
   unpackPassphrase,
@@ -118,5 +121,44 @@ describe("packing", () => {
   test("an over-long passphrase is refused", () => {
     expect(() => packPassphrase("x".repeat(124))).toThrow(ShareError);
     expect(() => packPassphrase("")).toThrow(ShareError);
+  });
+});
+
+describe("recovering with more shares than needed", () => {
+  const sets = () => {
+    const shares = splitSecret(packPassphrase(passphrase), 3, 5, new Uint8Array([1, 2, 3, 4]));
+    return shares.map((bytes) => parseShare(bytes));
+  };
+  test("uses a good subset when one loaded share is bad, and names the bad one", () => {
+    const all = sets();
+    const bad = { ...(all[0] as Share), data: (all[0] as Share).data.slice() };
+    bad.data[7] = (bad.data[7] ?? 0) ^ 0x55;
+    // The bad share comes first, so a naive "first k" would fail.
+    const loaded = [bad, all[1] as Share, all[2] as Share, all[3] as Share];
+    const result = recoverPassphrase(loaded);
+    expect(result.passphrase).toBe(passphrase);
+    expect(result.inconsistent).toEqual([1]);
+  });
+  test("reports a bad extra share even when the first k are fine", () => {
+    const all = sets();
+    const bad = { ...(all[4] as Share), data: (all[4] as Share).data.slice() };
+    bad.data[0] = (bad.data[0] ?? 0) ^ 1;
+    const result = recoverPassphrase([all[0] as Share, all[1] as Share, all[2] as Share, bad]);
+    expect(result.passphrase).toBe(passphrase);
+    expect(result.inconsistent).toEqual([5]);
+  });
+  test("fails clearly when too few good shares remain", () => {
+    const all = sets();
+    const bad = { ...(all[0] as Share), data: (all[0] as Share).data.slice() };
+    bad.data[3] = (bad.data[3] ?? 0) ^ 9;
+    expect(() => recoverPassphrase([bad, all[1] as Share, all[2] as Share])).toThrow(ShareError);
+    expect(() => recoverPassphrase([all[0] as Share, all[1] as Share])).toThrow(/Need 3/);
+  });
+  test("a packed container with a stray non-zero padding byte is refused", () => {
+    const packed = packPassphrase(passphrase);
+    packed[100] = 1;
+    // Re-seal the check so only the padding rule can catch it.
+    packed.set(sha256(packed.subarray(0, 124)).subarray(0, 4), 124);
+    expect(() => unpackPassphrase(packed)).toThrow(ShareError);
   });
 });

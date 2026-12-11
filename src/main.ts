@@ -40,7 +40,10 @@ function start(): void {
     "checking network…",
   );
 
+  let decryptTab: { stop(): void } | null = null;
   const select = (name: TabName) => {
+    // The camera must not keep running behind a tab that is not showing.
+    if (name !== "decrypt") decryptTab?.stop();
     for (const [tab, panel] of Object.entries(panels) as Array<[TabName, HTMLElement]>) {
       panel.hidden = tab !== name;
       tabButtons.get(tab)?.setAttribute("aria-selected", String(tab === name));
@@ -68,7 +71,8 @@ function start(): void {
   });
 
   mountEncrypt(panels.encrypt);
-  const decryptTab = mountDecrypt(panels.decrypt);
+  const decrypt = mountDecrypt(panels.decrypt);
+  decryptTab = decrypt;
   mountAbout(panels.verify, probe);
 
   replace(
@@ -97,9 +101,13 @@ function start(): void {
   const consumeFragment = () => {
     const fragment = location.hash.slice(1);
     if (fragment.length === 0) return false;
-    history.replaceState(null, "", `${location.pathname}${location.search}`);
+    try {
+      history.replaceState(null, "", `${location.pathname}${location.search}`);
+    } catch {
+      // Some file:// contexts refuse; the page still works, the fragment just stays in the bar.
+    }
     select("decrypt");
-    decryptTab.add(fragment);
+    decrypt.add(fragment, true);
     return true;
   };
   window.addEventListener("hashchange", consumeFragment);

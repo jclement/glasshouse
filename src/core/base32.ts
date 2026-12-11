@@ -81,8 +81,17 @@ function pad2(n: number): string {
   return String(n).padStart(2, "0");
 }
 
-/** The first token of a printed line: "03/14". */
-export const LINE_LABEL = /^\d{2,3}\/\d{2,3}$/;
+/**
+ * Reads the first token of a printed line, "03/14". Typed labels are forgiven: "3/14", and the
+ * letters O, I and L for the digits they look like. Returns null if the token is not a label.
+ */
+export function parseLabel(token: string): { number: number; total: number } | null {
+  const match = /^([0-9OIL]{1,3})\/([0-9OIL]{1,3})$/i.exec(token);
+  if (!match) return null;
+  const fold = (text: string) =>
+    Number.parseInt(text.toUpperCase().replace(/O/g, "0").replace(/[IL]/g, "1"), 10);
+  return { number: fold(match[1] ?? ""), total: fold(match[2] ?? "") };
+}
 
 /**
  * Splits base32 text into the printed lines: `01/14  ABCD EFGH ... XY`, six groups of four, then
@@ -133,26 +142,34 @@ export function parseLines(text: string): ParsedLines {
     .filter((row) => row.length > 0);
   for (const row of rows) {
     const tokens = row.split(/\s+/);
-    const label = tokens[0] ?? "";
-    if (tokens.length < 3 || !LINE_LABEL.test(label)) {
+    const label = parseLabel(tokens[0] ?? "");
+    if (tokens.length < 3 || !label) {
       problems.push(
         `"${row.slice(0, 24)}" is not a line of the code (expected "01/14  ABCD … XY").`,
       );
       continue;
     }
-    const [numberText = "", totalText = ""] = label.split("/");
-    const number = Number.parseInt(numberText, 10);
-    const lineTotal = Number.parseInt(totalText, 10);
+    const { number, total: lineTotal } = label;
+    if (lineTotal < 1 || number < 1 || number > lineTotal) {
+      problems.push(
+        `"${tokens[0]}" is not a possible line label (line ${number} of ${lineTotal}).`,
+      );
+      continue;
+    }
     const check = normalizeBase32(tokens[tokens.length - 1] ?? "");
     const data = normalizeBase32(tokens.slice(1, -1).join(""));
     if (lineChecksum(number, lineTotal, data) !== check) {
-      problems.push(`Line ${numberText} has a typo: its check characters do not match.`);
+      problems.push(`Line ${pad2(number)} has a typo: its check characters do not match.`);
       continue;
     }
     if (total !== 0 && lineTotal !== total) {
       problems.push(
-        `Line ${numberText} belongs to a different code (it says ${lineTotal} lines, not ${total}).`,
+        `Line ${pad2(number)} belongs to a different code (it says ${lineTotal} lines, not ${total}).`,
       );
+      continue;
+    }
+    if (byNumber.has(number) && byNumber.get(number) !== data) {
+      problems.push(`Line ${pad2(number)} appears twice with different text.`);
       continue;
     }
     total = lineTotal;

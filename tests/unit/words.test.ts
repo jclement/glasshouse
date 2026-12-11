@@ -83,6 +83,29 @@ describe("hyphenated list words", () => {
     expect(unknownWords(expected)).toEqual([]);
   });
 
+  test("also reads them typed with a space, with no separator, or with a phone's dashes", () => {
+    const expected = "able t-shirt acid yo-yo drop-down felt-tip acorn";
+    for (const input of [
+      "able t shirt acid yo yo drop down felt tip acorn",
+      "able tshirt acid yo-yo dropdown felttip acorn",
+      "able t\u2013shirt acid yo\u2014yo drop\u2010down felt\u2212tip acorn",
+    ]) {
+      expect(normalizePassphrase(input)).toBe(expected);
+    }
+  });
+
+  test("never merges two real words, and leaves the list word yoyo alone", () => {
+    expect(normalizePassphrase("down shirt tip")).toBe("down shirt tip");
+    expect(normalizePassphrase("yoyo")).toBe("yoyo");
+    expect(unknownWords("yoyo")).toEqual([]);
+    // Every adjacent pair of list words stays two words: the first half of each hyphenated word
+    // is not itself a word.
+    for (const word of hyphenated) {
+      const [first = ""] = word.split("-");
+      expect(WORDLIST.includes(first)).toBe(false);
+    }
+  });
+
   test("a generated passphrase never raises a false typo warning", () => {
     for (let i = 0; i < 300; i++) {
       expect(unknownWords(generateWords(8).join(" "))).toEqual([]);

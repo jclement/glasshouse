@@ -8,6 +8,9 @@
 // and by the open source.
 
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
 
 export interface Finding {
@@ -41,7 +44,8 @@ const RULES: Rule[] = [
   { name: "dynamic import()", pattern: /\bimport\s*\(/g, allowedInBundle: 0 },
   { name: "eval", pattern: /\beval\s*\(/g, allowedInBundle: 0 },
   { name: "new Function", pattern: /\bnew\s+Function\b/g, allowedInBundle: 0 },
-  { name: "RTCPeerConnection", pattern: /RTCPeerConnection/g, allowedInBundle: 0 },
+  // WebRTC is not governed by connect-src in every browser: no RTC* global, prefixed or not.
+  { name: "WebRTC", pattern: /RTC[A-Z]\w*|PeerConnection/g, allowedInBundle: 0 },
   { name: "BroadcastChannel", pattern: /BroadcastChannel/g, allowedInBundle: 0 },
   // Navigation is what CSP cannot block: these send a URL, and anything in it, off the page.
   {
@@ -50,8 +54,41 @@ const RULES: Rule[] = [
     allowedInBundle: 0,
   },
   {
+    // Setting search, pathname, port or hash also navigates (reading them, as main.ts does, is fine).
+    name: "navigation by assigning a part of location",
+    pattern: /\blocation\s*\.\s*(search|pathname|port|hash|origin)\s*=(?!=)/g,
+    allowedInBundle: 0,
+  },
+  {
+    name: "location reached by key, alias or destructuring",
+    pattern:
+      /\blocation\s*\[|[=:,(]\s*((window|self|globalThis|top|parent)\s*\.\s*)?location\s*[;,)]|\{[^{}]*\blocation\b[^{}]*\}\s*=(?!=)|Object\s*\.\s*assign\s*\(\s*((window|self|globalThis)\s*\.\s*)?location/g,
+    allowedInBundle: 0,
+  },
+  {
+    name: "global looked up by a computed name",
+    pattern:
+      /\b(window|self|globalThis|top|parent)\s*\[(?!\s*["'])|Reflect\s*\.\s*(get|construct|apply)/g,
+    allowedInBundle: 0,
+  },
+  {
+    name: "navigator.share",
+    pattern: /navigator\s*\.\s*share/g,
+    allowedInBundle: 0,
+  },
+  {
+    name: "markup injection (innerHTML, insertAdjacentHTML, srcdoc, document.write)",
+    pattern: /\b(innerHTML|outerHTML|insertAdjacentHTML|srcdoc)\b|document\s*\.\s*write/g,
+    allowedInBundle: 0,
+  },
+  {
+    name: "synthetic events",
+    pattern: /\bdispatchEvent\s*\(/g,
+    allowedInBundle: 0,
+  },
+  {
     name: "window.open",
-    pattern: /\b(window|self|globalThis|top|parent)\s*\.\s*open\b/g,
+    pattern: /(\b(window|self|globalThis|top|parent)\s*\.\s*|(?<![.\w$]))open\s*\(/g,
     allowedInBundle: 0,
   },
   {
@@ -66,6 +103,11 @@ const RULES: Rule[] = [
     name: "creating a network-capable element",
     pattern:
       /createElement(NS)?\s*\([^)]*["'](script|iframe|link|embed|object|form|meta|base)["']/g,
+    allowedInBundle: 0,
+  },
+  {
+    name: "creating a network-capable element through h()",
+    pattern: /\bh\(\s*["'](script|iframe|link|embed|object|form|meta|base)["']/g,
     allowedInBundle: 0,
   },
   {
@@ -90,11 +132,27 @@ export function scanSource(path: string, code: string): Finding[] {
   ).map((rule) => ({ where: path, message: `uses ${rule.name}` }));
 }
 
-/** Scans the shipped, bundled script, dependencies included. Counts must not exceed the allowance. */
-export function scanBundle(script: string): Finding[] {
-  // The embedded Diceware list is one huge string literal, and "fetch" is a word on it. Drop only
-  // string literals of this size (nothing else in the bundle is) so data cannot trip the rules.
-  const withoutData = script.replace(/"(?:[^"\\\n]|\\.){5000,}"/g, '""');
+/**
+ * The embedded Diceware list is one huge string literal, and "fetch" is a word on it. Only this
+ * exact literal (as esbuild writes it) is removed before scanning, never "any long string": a
+ * pattern like that can be steered by quote characters hidden in comments or other strings.
+ */
+function knownDataLiterals(): string[] {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const list = readFileSync(join(here, "../src/vendor/eff_large_wordlist.txt"), "utf8");
+  // Written the way esbuild writes a string (it keeps tabs raw and escapes newlines), so the
+  // match is on bytes that really occur in the bundle.
+  const written = esbuild.transformSync(`x = ${JSON.stringify(list)}`, { charset: "ascii" }).code;
+  return [written.replace(/^x = /, "").replace(/;\n$/, "")];
+}
+
+/**
+ * Scans the shipped, bundled script, dependencies included. Counts must not exceed the allowance.
+ * `dataLiterals` are exact source text to blank out first (the word list); a test passes its own.
+ */
+export function scanBundle(script: string, dataLiterals = knownDataLiterals()): Finding[] {
+  let withoutData = script;
+  for (const literal of dataLiterals) withoutData = withoutData.split(literal).join('""');
   const stripped = stripComments(withoutData, "js");
   const findings: Finding[] = [];
   for (const rule of RULES) {
@@ -202,6 +260,24 @@ export function checkBuilt(html: string, headers: string): Finding[] {
     }
   }
   if (/unsafe-|\*/.test(csp)) add("CSP contains 'unsafe-*' or a wildcard");
+  const KNOWN = new Set([
+    "default-src",
+    "script-src",
+    "style-src",
+    "img-src",
+    "connect-src",
+    "form-action",
+    "base-uri",
+    "object-src",
+    "frame-src",
+    "worker-src",
+    "manifest-src",
+    "media-src",
+  ]);
+  for (const part of csp.split("; ")) {
+    const name = part.split(" ")[0] ?? "";
+    if (!KNOWN.has(name)) add(`CSP has a directive this audit does not know: "${part}"`);
+  }
   if (directive("script-src") !== `script-src 'sha256-${sha256Base64(script)}'`) {
     add("CSP: script-src hash does not match the inlined script");
   }
@@ -212,7 +288,7 @@ export function checkBuilt(html: string, headers: string): Finding[] {
   const headerPolicies = headers.match(/^\s*Content-Security-Policy:.*$/gm) ?? [];
   if (
     headerPolicies.length !== 1 ||
-    !headerPolicies[0]?.includes(`${csp}; frame-ancestors 'none'`)
+    headerPolicies[0]?.trim() !== `Content-Security-Policy: ${csp}; frame-ancestors 'none'`
   ) {
     findings.push({
       where: "dist/_headers",

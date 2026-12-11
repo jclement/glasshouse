@@ -7,17 +7,20 @@ import { h, replace } from "./dom.ts";
 import type { NetworkProbe } from "./selfcheck.ts";
 import { notice } from "./widgets.ts";
 
+/** The exact commit this file was built from, so the rebuild below does not depend on a tag. */
+const BUILT_FROM = /^[0-9a-f]{40}$/.test(COMMIT) ? COMMIT : `v${VERSION}`;
+
 const VERIFY_STEPS = `# 1. Fetch the published file and the checksums, and compare
 curl -fsSLO ${SITE_URL}crypt.html
 curl -fsSLO ${SITE_URL}SHA256SUMS
 shasum -a 256 crypt.html          # must match the line in SHA256SUMS
 
-# 2. Check that GitHub's build attested to exactly this file (needs the gh CLI)
+# 2. Tagged releases only: check that GitHub's build attested to exactly this file (needs gh)
 gh attestation verify crypt.html --repo jclement/glasshouse
 
 # 3. Or rebuild it yourself from source and compare (needs mise)
 git clone ${REPO_URL}.git && cd glasshouse
-git checkout v${VERSION}
+git checkout ${BUILT_FROM}
 mise run setup && mise run build
 shasum -a 256 dist/crypt.html     # same hash: the site is the source
 
@@ -32,7 +35,7 @@ export function mountAbout(root: HTMLElement, probe: Promise<NetworkProbe>): voi
       notice(
         result.blocked ? "ok" : "error",
         result.blocked
-          ? "The browser is refusing every request this page tries to make for data, images, scripts and connections. A page can still navigate away to another address, which the browser cannot block; the source audit and the open code are what check that."
+          ? "The browser is refusing the requests this page tries to make to outside hosts (connections and images), and the page's own security policy is the strict one. A page can still navigate away to another address, which the browser cannot block; the source audit and the open code are what check that."
           : "This copy is NOT sandboxed by its security policy. Do not enter real secrets; get the file from the repository instead.",
       ),
       h("ul", { class: "plain" }, ...result.details.map((line) => h("li", {}, line))),

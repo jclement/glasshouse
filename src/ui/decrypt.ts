@@ -6,13 +6,14 @@
 
 import { CryptError, decrypt, formatId, parseHeader } from "../core/format.ts";
 import { InputError, parseInput } from "../core/input.ts";
-import { combineShares, type Share, ShareError, unpackPassphrase } from "../core/shamir.ts";
+import { recoverPassphrase, type Share, ShareError } from "../core/shamir.ts";
 import { normalizePassphrase, unknownWords } from "../core/words.ts";
 import { h, plural, replace } from "./dom.ts";
 import { type CameraScan, decodePhoto, startCamera } from "./scan.ts";
 import { nextPaint, notice, progressBlock } from "./widgets.ts";
 
-const AUTO_CLEAR_MS = 5 * 60 * 1000;
+/** Everything sensitive is forgotten after this long with no keyboard, pointer or touch activity. */
+const IDLE_CLEAR_MS = 5 * 60 * 1000;
 
 interface Loaded {
   bytes: Uint8Array;
@@ -20,8 +21,14 @@ interface Loaded {
 }
 
 export interface DecryptTab {
-  /** Feeds text (a link, code or lines) into the tab, as if pasted. */
-  add(text: string): void;
+  /**
+   * Feeds text (a link, code or lines) into the tab, as if pasted. Text that arrived in a link's
+   * fragment passes `fromLink`: a link may load the sheet but never a share, because shares are
+   * not printed as links and a crafted link could otherwise plant one.
+   */
+  add(text: string, fromLink?: boolean): void;
+  /** Releases the camera (when the tab is hidden). */
+  stop(): void;
 }
 
 /** Mounts the Decrypt tab into `root`. */
@@ -29,6 +36,8 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
   let sheet: Loaded | null = null;
   const shares = new Map<number, Share>();
   let camera: CameraScan | null = null;
+  /** True while the browser is still asking for camera permission. */
+  let starting = false;
   /** True while a key derivation is running, so nothing can start a second 128 MiB one. */
   let busy = false;
   let clearTimer: ReturnType<typeof setTimeout> | undefined;
@@ -38,6 +47,7 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
     spellcheck: "false",
     autocomplete: "off",
     autocapitalize: "off",
+    autocorrect: "off",
     placeholder: "Paste the link, the code, or the numbered lines from the sheet…",
   });
   const inputMessage = h("div", { "aria-live": "polite" });
@@ -47,6 +57,7 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
     spellcheck: "false",
     autocomplete: "off",
     autocapitalize: "off",
+    autocorrect: "off",
     placeholder: "The passphrase words",
   });
   const passphraseHint = h("p", { class: "hint" });
@@ -66,22 +77,31 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
   const addButton = h("button", { type: "button" }, "Add");
 
   /** The passphrase to use: rebuilt from shares when enough are loaded, else what was typed. */
-  const sharePassphrase = (): { value: string | null; problem: string | null; needed: number } => {
+  const sharePassphrase = (): {
+    value: string | null;
+    problem: string | null;
+    needed: number;
+    inconsistent: number[];
+  } => {
     const first = [...shares.values()][0];
-    if (!first) return { value: null, problem: null, needed: 0 };
-    if (shares.size < first.threshold)
-      return { value: null, problem: null, needed: first.threshold };
+    if (!first) return { value: null, problem: null, needed: 0, inconsistent: [] };
+    if (shares.size < first.threshold) {
+      return { value: null, problem: null, needed: first.threshold, inconsistent: [] };
+    }
     try {
+      const recovered = recoverPassphrase([...shares.values()]);
       return {
-        value: unpackPassphrase(combineShares([...shares.values()])),
+        value: recovered.passphrase,
         problem: null,
         needed: first.threshold,
+        inconsistent: recovered.inconsistent,
       };
     } catch (error) {
       return {
         value: null,
         problem: error instanceof ShareError ? error.message : String(error),
         needed: first.threshold,
+        inconsistent: [],
       };
     }
   };
@@ -108,17 +128,26 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
           ? ` These shares belong to sheet ${formatId(first.setId)}, not the sheet loaded (${sheet.fingerprint}).`
           : "";
       if (rebuilt.problem) rows.push(notice("error", rebuilt.problem));
-      else if (rebuilt.value)
+      else if (rebuilt.value) {
         rows.push(
           notice(mismatch ? "warn" : "ok", `Shares ${have}: passphrase rebuilt.${mismatch}`),
         );
-      else
+        if (rebuilt.inconsistent.length > 0) {
+          rows.push(
+            notice(
+              "warn",
+              `${rebuilt.inconsistent.length > 1 ? "Shares" : "Share"} ${rebuilt.inconsistent.join(", ")} did not match the rest and ${rebuilt.inconsistent.length > 1 ? "were" : "was"} not used. Check ${rebuilt.inconsistent.length > 1 ? "them" : "it"} for a typo before relying on ${rebuilt.inconsistent.length > 1 ? "them" : "it"}.`,
+            ),
+          );
+        }
+      } else
         rows.push(
           notice("info", `Shares ${have}: ${shares.size} of ${rebuilt.needed} needed.${mismatch}`),
         );
       const clear = h("button", { type: "button" }, "Remove shares");
       clear.addEventListener("click", () => {
         shares.clear();
+        camera?.forget();
         refresh();
       });
       rows.push(h("div", { class: "actions" }, clear));
@@ -133,15 +162,33 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
     replace(passphraseHint, fromShares ? "Using the passphrase rebuilt from shares." : "");
     const unknown = unknownWords(passphrase.value);
     if (unknown.length > 0 && !fromShares) {
-      replace(passphraseHint, `Not on the EFF word list (typo?): ${unknown.join(", ")}`);
+      // While the field is masked the hint must not spell out what was typed.
+      replace(
+        passphraseHint,
+        passphrase.type === "text"
+          ? `Not on the EFF word list (typo?): ${unknown.join(", ")}`
+          : `${plural(unknown.length, "word")} not on the EFF word list (typo?). Press Show to see which.`,
+      );
     }
   };
 
   /** Interprets text and files it as the sheet or a share. Returns true if it was understood. */
-  const add = (text: string): boolean => {
+  const add = (text: string, fromLink = false): boolean => {
     replace(inputMessage);
+    if (busy) {
+      replace(
+        inputMessage,
+        notice("warn", "A decryption is running. Wait for it to finish, then load again."),
+      );
+      return false;
+    }
     try {
       const parsed = parseInput(text);
+      if (parsed.kind === "share" && fromLink) {
+        throw new InputError([
+          "Shares are never loaded from a link. Use Scan, or paste or type the share here.",
+        ]);
+      }
       if (parsed.kind === "ciphertext") {
         sheet = { bytes: parsed.bytes, fingerprint: parsed.fingerprint };
       } else {
@@ -161,6 +208,7 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
       }
       input.value = "";
       refresh();
+      armIdle();
       return true;
     } catch (error) {
       const problems = error instanceof InputError ? error.problems : [String(error)];
@@ -181,8 +229,12 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
     const hidden = passphrase.type === "password";
     passphrase.type = hidden ? "text" : "password";
     reveal.textContent = hidden ? "Hide" : "Show";
+    refresh();
   });
-  passphrase.addEventListener("input", refresh);
+  passphrase.addEventListener("input", () => {
+    refresh();
+    armIdle();
+  });
   passphrase.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !decryptButton.disabled) void runDecrypt();
   });
@@ -198,7 +250,10 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
       stopCamera();
       return;
     }
+    if (starting) return;
     replace(inputMessage);
+    starting = true;
+    scanButton.disabled = true;
     try {
       video.hidden = false;
       camera = await startCamera(video, (code) => {
@@ -215,6 +270,9 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
           "The camera is not available here. Choose a photo of the QR code, or type the lines.",
         ),
       );
+    } finally {
+      starting = false;
+      scanButton.disabled = false;
     }
   });
   photo.addEventListener("change", async () => {
@@ -237,10 +295,28 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
     }
   });
 
+  /** True if anything worth forgetting is loaded, typed or on screen. */
+  const holdsSomething = () =>
+    sheet !== null ||
+    shares.size > 0 ||
+    passphrase.value !== "" ||
+    input.value !== "" ||
+    resultBox.childElementCount > 0;
+
+  /** (Re)starts the idle countdown; any activity on the tab calls this. */
+  const armIdle = () => {
+    clearTimeout(clearTimer);
+    if (!busy && holdsSomething()) clearTimer = setTimeout(wipeEverything, IDLE_CLEAR_MS);
+  };
+  for (const event of ["keydown", "pointerdown", "pointermove", "touchstart", "focusin", "input"]) {
+    root.addEventListener(event, armIdle, { passive: true });
+  }
+
   /** Forgets everything sensitive: the secret, the typed passphrase, the shares and the sheet. */
   const wipeEverything = () => {
     clearTimeout(clearTimer);
     replace(resultBox);
+    replace(inputMessage);
     passphrase.value = "";
     passphrase.type = "password";
     reveal.textContent = "Show";
@@ -265,7 +341,10 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
         await navigator.clipboard.writeText(text);
         copy.textContent = "Copied";
       } catch {
-        // No clipboard permission (common on file://): select the text so Ctrl/Cmd-C works.
+        // No clipboard permission (common on file://): select the text so Ctrl/Cmd-C works. Text
+        // that is hidden cannot be selected, so show it first.
+        pre.hidden = false;
+        hide.textContent = "Hide";
         const range = document.createRange();
         range.selectNodeContents(pre);
         getSelection()?.removeAllRanges();
@@ -274,8 +353,7 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
       }
     });
     clear.addEventListener("click", wipeEverything);
-    clearTimeout(clearTimer);
-    clearTimer = setTimeout(wipeEverything, AUTO_CLEAR_MS);
+    armIdle();
     replace(
       resultBox,
       h("h3", {}, "The secret"),
@@ -284,7 +362,7 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
       h(
         "p",
         { class: "hint" },
-        "Clear (or five idle minutes) also forgets the passphrase, shares and sheet. It cannot clear your clipboard.",
+        "Clear also forgets the passphrase, shares and sheet, and so does five minutes without touching this page. Neither can clear your clipboard.",
       ),
     );
   };
@@ -294,26 +372,35 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
     clearTimeout(clearTimer);
     replace(resultBox);
     const typed = sharePassphrase().value ?? passphrase.value;
+    // Taken now: the sheet on screen must be the one that is opened, even if a link arrives later.
+    const payload = sheet.bytes;
     busy = true;
     refresh();
     const progress = progressBlock("Deriving the key (memory-hard, takes a few seconds)…");
     replace(resultBox, progress.root);
     await nextPaint();
     try {
-      showSecret(await decrypt(sheet.bytes, typed, progress.set));
+      showSecret(await decrypt(payload, typed, progress.set));
     } catch (error) {
       const message = error instanceof CryptError ? error.message : String(error);
       const bad = unknownWords(typed);
+      const shown = passphrase.type === "text" || sharePassphrase().value !== null;
       replace(
         resultBox,
         notice("error", message),
         bad.length > 0
-          ? notice("warn", `Check these words, they are not on the list: ${bad.join(", ")}`)
+          ? notice(
+              "warn",
+              shown
+                ? `Check these words, they are not on the list: ${bad.join(", ")}`
+                : `${plural(bad.length, "word")} of what you typed ${bad.length === 1 ? "is" : "are"} not on the word list. Press Show to see which.`,
+            )
           : null,
       );
     } finally {
       busy = false;
       refresh();
+      armIdle();
     }
   };
   decryptButton.addEventListener("click", () => void runDecrypt());
@@ -352,8 +439,9 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
   refresh();
 
   return {
-    add(text: string) {
-      add(text);
+    add(text: string, fromLink = false) {
+      add(text, fromLink);
     },
+    stop: stopCamera,
   };
 }

@@ -7,10 +7,12 @@ printed spec is complete, and if the website is ever gone you can still open you
 
     python3 reference-decrypt.py            # then paste the sheet's lines or link, end with Ctrl-D
     python3 reference-decrypt.py LINK_OR_CODE
-    python3 reference-decrypt.py shares SHARE SHARE ...   # rebuild a split passphrase, then use it above
+    python3 reference-decrypt.py shares     # then paste each share, a blank line between shares, Ctrl-D
 
-Each SHARE is one share's printed lines (or its code) in quotes. The rebuilt passphrase is printed
-so you can type it into the prompt above.
+Each share is one share's printed lines (or its code). Shares are read from standard input on
+purpose: a share given on the command line would sit in your shell history and in `ps`, and enough
+shares are the passphrase. (`shares SHARE SHARE ...` still works but prints a warning.) The rebuilt
+passphrase is printed so you can type it into the prompt above; clear the terminal afterwards.
 
 The passphrase is read with a hidden prompt (or from $CRYPT_PASSPHRASE for testing).
 
@@ -55,29 +57,52 @@ def line_check(number, total, data):
     return ALPHABET[top >> 5] + ALPHABET[top & 31]
 
 
+def fold_digits(text):
+    """O reads as 0, I and L as 1 (the letters people mistake for them)."""
+    return text.upper().replace("I", "1").replace("L", "1").replace("O", "0")
+
+
+def parse_label(token):
+    """"03/14", also "3/14" or "O3/14". Returns (number, total) or None."""
+    match = re.fullmatch(r"([0-9OILoil]{1,3})/([0-9OILoil]{1,3})", token)
+    if not match:
+        return None
+    return int(fold_digits(match.group(1))), int(fold_digits(match.group(2)))
+
+
 def extract_code(text):
     """Accepts a link, a bare code, or the printed lines "01/14  ABCD ... XY"."""
     text = text.strip()
     if "#" in text:
         text = text.rsplit("#", 1)[1]
     rows = [row.split() for row in text.splitlines() if row.strip()]
-    if rows and len(rows[0]) >= 3 and re.fullmatch(r"\d{2,3}/\d{2,3}", rows[0][0]):
+    if any(len(row) >= 3 and parse_label(row[0]) for row in rows):
         parts, total = {}, 0
         for row in rows:
-            if not re.fullmatch(r"\d{2,3}/\d{2,3}", row[0]) or len(row) < 3:
+            label = parse_label(row[0]) if len(row) >= 3 else None
+            if not label:
                 raise ValueError(f"'{' '.join(row)[:24]}' is not a line of the code")
-            number, line_total = (int(n) for n in row[0].split("/"))
-            data = "".join(row[1:-1]).upper().replace("I", "1").replace("L", "1").replace("O", "0")
-            if line_check(number, line_total, data) != row[-1].upper().replace("O", "0").replace("I", "1").replace("L", "1"):
-                raise ValueError(f"line {row[0].split('/')[0]} has a typo: its check does not match")
+            number, line_total = label
+            if line_total < 1 or not 1 <= number <= line_total:
+                raise ValueError(f"'{row[0]}' is not a possible line label")
+            data = fold_digits("".join(row[1:-1]))
+            if line_check(number, line_total, data) != fold_digits(row[-1]):
+                raise ValueError(f"line {number:02d} has a typo: its check does not match")
             total = total or line_total
             if line_total != total:
-                raise ValueError(f"line {row[0]} belongs to a different code")
+                raise ValueError(f"line {number:02d} belongs to a different code")
+            if number in parts and parts[number] != data:
+                raise ValueError(f"line {number:02d} appears twice with different text")
             parts[number] = data
         missing = [n for n in range(1, total + 1) if n not in parts]
         if missing:
             raise ValueError("lines missing: " + ", ".join(f"{n:02d}" for n in missing))
         return "".join(parts[n] for n in sorted(parts))
+    # (The last line can be short: just a group and the check.)
+    if len(rows) >= 2 and all(
+        len(row) >= (2 if i == len(rows) - 1 else 3) and len(row[-1]) == 2 for i, row in enumerate(rows)
+    ):
+        raise ValueError('these look like printed lines but each needs its number at the start, like "01/14"')
     return text
 
 
@@ -175,19 +200,23 @@ def xchacha20_poly1305_open(key, nonce24, aad, sealed):
 HYPHENATED = {"drop-down", "felt-tip", "t-shirt", "yo-yo"}
 
 
+# "tshirt" reads as "t-shirt"; "yoyo" is itself a word of the list, so it is left alone.
+SQUASHED = {"dropdown": "drop-down", "felttip": "felt-tip", "tshirt": "t-shirt"}
+
+
 def normalize_passphrase(text):
-    """Lowercase words joined by single spaces; separators are space , . _ and hyphens between words."""
-    words = []
-    for token in (t for t in re.split(r"[\s,._]+", unicodedata.normalize("NFKC", text).lower()) if t):
-        parts = [p for p in token.split("-") if p]
-        i = 0
-        while i < len(parts):
-            if i + 1 < len(parts) and f"{parts[i]}-{parts[i + 1]}" in HYPHENATED:
-                words.append(f"{parts[i]}-{parts[i + 1]}")
-                i += 2
-            else:
-                words.append(parts[i])
-                i += 1
+    """Lowercase words joined by single spaces. Separators: space , . _ - and the other dashes."""
+    text = unicodedata.normalize("NFKC", text).lower()
+    text = re.sub("[\u2010-\u2015\u2212]", "-", text)
+    parts = [p for p in re.split(r"[\s,._-]+", text) if p]
+    words, i = [], 0
+    while i < len(parts):
+        if i + 1 < len(parts) and f"{parts[i]}-{parts[i + 1]}" in HYPHENATED:
+            words.append(f"{parts[i]}-{parts[i + 1]}")
+            i += 2
+        else:
+            words.append(SQUASHED.get(parts[i], parts[i]))
+            i += 1
     return " ".join(words)
 
 
@@ -246,11 +275,14 @@ def combine_shares(texts):
         raw = base32_decode(extract_code(text))
         if len(raw) != 8 + 128 or raw[0] != 0x81:
             raise ValueError("not a Glasshouse share")
-        shares.append({"k": raw[1], "n": raw[2], "x": raw[3], "set": raw[4:8], "y": raw[8:]})
+        share = {"k": raw[1], "n": raw[2], "x": raw[3], "set": raw[4:8], "y": raw[8:]}
+        if not (2 <= share["k"] <= share["n"] <= 10 and 1 <= share["x"] <= share["n"]):
+            raise ValueError("a share's header is damaged")
+        shares.append(share)
     if not shares:
         raise ValueError("no shares given")
     first = shares[0]
-    if any(s["set"] != first["set"] or s["k"] != first["k"] for s in shares):
+    if any(s["set"] != first["set"] or s["k"] != first["k"] or s["n"] != first["n"] for s in shares):
         raise ValueError("these shares are from different sets")
     distinct = {s["x"]: s for s in shares}
     if len(distinct) < first["k"]:
@@ -269,15 +301,29 @@ def combine_shares(texts):
         secret[position] = total
     length = secret[0]
     check = hashlib.sha256(bytes(secret[:124])).digest()[:4]
-    if bytes(secret[124:]) != check or not 1 <= length <= 123:
+    padding = bytes(secret[1 + length : 124]) if 1 <= length <= 123 else b"x"
+    if bytes(secret[124:]) != check or not 1 <= length <= 123 or any(padding):
         raise ValueError("these shares do not combine: one has a typo or is from another set")
     return bytes(secret[1 : 1 + length]).decode("utf-8")
 
 
+def read_share_blocks():
+    """Shares from standard input: blank-line-separated blocks, one share each."""
+    if sys.stdin.isatty():
+        print("Paste each share (its lines or its code), a blank line between shares, then Ctrl-D:", file=sys.stderr)
+    blocks = re.split(r"\n\s*\n", sys.stdin.read())
+    return [block for block in blocks if block.strip()]
+
+
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == "shares":
+        blocks = sys.argv[2:]
+        if blocks:
+            print("warning: shares given as arguments are now in your shell history; prefer stdin", file=sys.stderr)
+        else:
+            blocks = read_share_blocks()
         try:
-            print(combine_shares(sys.argv[2:]))
+            print(combine_shares(blocks))
         except ValueError as error:
             sys.exit(f"error: {error}")
         return

@@ -20,9 +20,11 @@ paper survives it even if the printer keeps a copy or a burglar finds the drawer
 
 - **Printing is safe**: the sheet holds only ciphertext. The passphrase is never printed unless you
   choose to handwrite it on the sheet.
-- **Restoring works offline**: scan the QR with a phone, or open a saved `crypt.html` and type the
-  lines. The sheet prints the full format spec, and `tools/reference-decrypt.py` is an independent
-  decryptor, so it still opens even if this website is gone.
+- **Restoring works offline**: open your saved `crypt.html` and paste or type the sheet's lines.
+  (Scanning the QR with a phone opens the live website, which is a convenience: a website can
+  change owners, and a saved file cannot.) The sheet prints the full format spec, and
+  `tools/reference-decrypt.py` is an independent decryptor, so it still opens even if this website
+  is gone; its `shares` command reads passphrase shares from standard input, never the command line.
 - **Passphrase handling is your call**: keep it separately, handwrite it on the sheet (simplest,
   weakest), or split it into Shamir shares (any _k_ of _n_) printed as separate cards.
 - **Physical dice supported**: type your own rolls instead of trusting the computer's randomness.
@@ -35,14 +37,18 @@ A web page cannot prove its own honesty, so the checks are layered, each indepen
    connect-src 'none'; …` with hashes of the exact inlined script and style. The **Verify** tab
    tries to make requests and shows the browser refusing them, and the header pill says so.
 2. **A static audit** (`mise run audit`) is a tripwire over our code and dependencies: it fails the
-   build if a network or navigation API appears outside the probe and the download helper, if the
-   built file contains a URL that is not allowlisted, or if the CSP is loosened. Its own tests
+   build on the usual network and navigation patterns (fetch, sockets, WebRTC, `location`
+   assignments, `open()`, synthetic clicks, markup injection) appearing outside the probe and the
+   download helper, on a URL that is not allowlisted, or on a loosened CSP. It catches the obvious
+   forms, not every possible one: it is a pattern scan, not a data-flow analysis, and its own tests
    feed it hostile code and require it to fail. (CSP cannot stop a page navigating away with data
    in the URL, so that is covered here and by the open source, not by the browser.)
 3. **Browser tests** open the built file, use it end to end, and assert nothing non-local was
    allowed out (`mise run test:e2e`).
-4. **Reproducible builds**: `mise run repro` builds twice and requires identical bytes. Releases
-   publish `SHA256SUMS` and a GitHub build attestation, so you can rebuild a tag and compare:
+4. **Reproducible builds**: `mise run repro` builds twice and requires identical bytes. A tagged
+   release (`v*`) publishes `SHA256SUMS` and a GitHub build attestation, so you can rebuild a tag
+   and compare (the footer of the page names the commit it was built from, which you can also
+   check out and rebuild):
 
    ```
    curl -fsSLO https://crypt.owg.me/crypt.html

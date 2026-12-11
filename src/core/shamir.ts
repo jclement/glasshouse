@@ -104,13 +104,20 @@ export function unpackPassphrase(packed: Uint8Array): string {
     packed.length !== PACKED_BYTES ||
     !sameBytes(expected, packed.subarray(PACKED_BYTES - CHECK_BYTES)) ||
     length === 0 ||
-    length > MAX_PACKED_PASSPHRASE_BYTES
+    length > MAX_PACKED_PASSPHRASE_BYTES ||
+    packed.subarray(1 + length, PACKED_BYTES - CHECK_BYTES).some((byte) => byte !== 0)
   ) {
     throw new ShareError(
       "These shares do not combine: one of them has a typo or is from another set.",
     );
   }
-  return new TextDecoder().decode(packed.subarray(1, 1 + length));
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(packed.subarray(1, 1 + length));
+  } catch {
+    throw new ShareError(
+      "These shares do not combine: one of them has a typo or is from another set.",
+    );
+  }
 }
 
 /** Evaluates a polynomial (constant term first) at x, by Horner's rule. */
@@ -213,4 +220,62 @@ export function combineShares(shares: Share[]): Uint8Array {
     secret[position] = sum;
   }
   return secret;
+}
+
+/** Every way to choose `size` items from `items`, in order. */
+function* subsets<T>(items: T[], size: number, start = 0, chosen: T[] = []): Generator<T[]> {
+  if (chosen.length === size) {
+    yield [...chosen];
+    return;
+  }
+  for (let i = start; i < items.length; i++) {
+    chosen.push(items[i] as T);
+    yield* subsets(items, size, i + 1, chosen);
+    chosen.pop();
+  }
+}
+
+export interface Recovered {
+  passphrase: string;
+  /** Shares beyond the ones used that disagree with the rebuilt passphrase (a typo or a stranger). */
+  inconsistent: number[];
+}
+
+/**
+ * Rebuilds the passphrase from the loaded shares. With exactly k shares this is combineShares plus
+ * the container check. With more than k it tries k-subsets until one passes the check, so one bad
+ * share among several does not block recovery, and it names any share that does not fit.
+ */
+export function recoverPassphrase(shares: Share[]): Recovered {
+  const first = shares[0];
+  if (!first) throw new ShareError("No shares given.");
+  const distinct = [...new Map(shares.map((share) => [share.index, share])).values()];
+  if (distinct.length < first.threshold) {
+    throw new ShareError(`Need ${first.threshold} different shares, have ${distinct.length}.`);
+  }
+  for (const used of subsets(distinct, first.threshold)) {
+    let passphrase: string;
+    try {
+      passphrase = unpackPassphrase(combineShares(used));
+    } catch (error) {
+      if (error instanceof ShareError && error.message.startsWith("These shares do not combine"))
+        continue;
+      throw error;
+    }
+    // A good extra share, swapped in for one of the used ones, must give the same passphrase.
+    const inconsistent = distinct
+      .filter((share) => !used.includes(share))
+      .filter((extra) => {
+        try {
+          return unpackPassphrase(combineShares([extra, ...used.slice(1)])) !== passphrase;
+        } catch {
+          return true;
+        }
+      })
+      .map((share) => share.index);
+    return { passphrase, inconsistent };
+  }
+  throw new ShareError(
+    "These shares do not combine: one of them has a typo or is from another set.",
+  );
 }

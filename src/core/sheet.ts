@@ -163,14 +163,25 @@ function flowLines(
   }
 }
 
+/** How the passphrase is turned into text, the same on a sheet and on a share card. */
+const WORDS_RULE =
+  "its words lowercase, spelled as in the EFF large list (four contain a hyphen: drop-down, felt-tip, t-shirt, yo-yo), joined by single spaces";
+
+/** The two rows that say how a code is written, so a share card can stand on its own. */
+function codeRows(prefix: string): string[] {
+  return [
+    `CODE     Crockford base32 (0-9 A-Z without I L O U), 5 bits per character, most significant bit first, no padding. ${prefix} A typed I or L reads as 1, O as 0`,
+    'LINES    "NN/TT  groups  CC": line NN of TT; the data is the line\'s characters without spaces; CC = first 10 bits of SHA-256("<N>/<T>:" + the data, N and T in decimal, no leading zeros) as 2 base32 characters',
+  ];
+}
+
 function specLines(payload: Uint8Array): string[] {
   const { kdf } = parseHeader(payload);
   return [
     "FORMAT   crypt/1 payload = 01 | 01 (scrypt) | log2N | r | p | salt[16] | nonce[24] | ciphertext | tag[16]; the first 45 bytes are the header",
-    `KDF      scrypt N=${2 ** kdf.logN} (log2N=${kdf.logN}) r=${kdf.r} p=${kdf.p}, 32-byte key. Password = UTF-8 of the passphrase: its words lowercase, spelled as in the EFF large list (four contain a hyphen: drop-down, felt-tip, t-shirt, yo-yo), joined by single spaces`,
-    "CIPHER   XChaCha20-Poly1305 (RFC 8439 construction, 24-byte nonce); associated data = the 45 header bytes; plaintext = UTF-8 text",
-    `CODE     Crockford base32 (0-9 A-Z without I L O U), 5 bits/char, no padding. QR = ${SITE_URL}#<code>. A typed I or L reads as 1, O as 0`,
-    'LINES    "NN/TT  groups  CC": line NN of TT; CC = first 10 bits of SHA-256("<N>/<T>:" + the line\'s data, N and T in decimal, no leading zeros) as 2 base32 characters',
+    `KDF      scrypt N=${2 ** kdf.logN} (log2N=${kdf.logN}) r=${kdf.r} p=${kdf.p}, 32-byte key. Password = UTF-8 of the passphrase: ${WORDS_RULE}`,
+    "CIPHER   XChaCha20-Poly1305 (draft-irtf-cfrg-xchacha: HChaCha20 of the key and the first 16 nonce bytes makes a subkey; then RFC 8439 ChaCha20-Poly1305 with nonce 00 00 00 00 + the last 8 nonce bytes); associated data = the 45 header bytes; plaintext = UTF-8 text",
+    ...codeRows(`QR = ${SITE_URL}#<code>.`),
     `SOURCE   ${REPO_URL}  -  tools/reference-decrypt.py is a standalone Python decryptor written from this spec`,
   ];
 }
@@ -178,10 +189,15 @@ function specLines(payload: Uint8Array): string[] {
 /** The format of a passphrase share, printed on every share card and on a sheet that has shares. */
 function shareSpecLines(): string[] {
   return [
-    "SHARE    81 | k | n | x | set[4] | y[128]: k needed, n made, x = 1..n this share's index, set = first 4 bytes of the sheet payload's SHA-256, y = one byte per secret byte",
+    "SHARE    0x81 | k | n | x | set[4] | y[128] (one byte each, except y): k needed, n made, x = 1..n this share's index, set = first 4 bytes of the sheet payload's SHA-256, y = one byte per secret byte",
     "FIELD    GF(256) modulo x^8+x^4+x^3+x+1 (0x11b). Each secret byte is f(0) of a random degree k-1 polynomial f; y = f(x). Any k shares rebuild it by Lagrange interpolation at 0",
-    "SECRET   128 bytes: len | passphrase (UTF-8, words as in KDF above) | zero padding | check; check = first 4 bytes of SHA-256 of the preceding 124 bytes. The share code uses the CODE and LINES rules above, with no link prefix",
+    `SECRET   128 bytes: len (1 byte) | passphrase (UTF-8: ${WORDS_RULE}) | zero padding | check; check = first 4 bytes of SHA-256 of the preceding 124 bytes`,
   ];
+}
+
+/** The share format plus how a code is written, for a share card that may be read on its own. */
+function shareCardSpecLines(): string[] {
+  return [...codeRows("A share's QR holds the bare code, no link prefix."), ...shareSpecLines()];
 }
 
 /** Wraps spec rows to the page width, indenting continuation lines under the text. */
@@ -263,7 +279,7 @@ function instructions(handling: PassphraseHandling): string {
         ? "Enter the passphrase handwritten in the box below."
         : "Enter the passphrase you stored separately.";
   return [
-    "1. Scan the QR code with a phone camera and open the link. Everything after the # stays on your device.",
+    "1. Best: open your saved copy of crypt.html, choose Decrypt, and paste the link or type the lines below. Or scan the QR code with a phone and open the link, but only if the address is exactly crypt.owg.me and you still trust that site. Everything after the # stays on your device.",
     `2. ${secondStep}`,
     "3. The secret appears on screen. Nothing is sent anywhere.",
   ].join("\n");
@@ -383,7 +399,7 @@ export function layoutShare(model: ShareModel): { page: Page; qr: QrMatrix } {
     sideWidth,
     8.5,
     "sans",
-    `Open the decryptor (${new URL(SITE_URL).host}, or better your saved crypt.html), load the sheet, then use its Scan button on ${model.threshold} shares like this one, or type the lines. A phone's camera app will only show this QR code as text; that is deliberate, so a share never lands in browser history.`,
+    `Open the decryptor (${new URL(SITE_URL).host}, or better your saved crypt.html), load the sheet, then use its Scan button on ${model.threshold} shares like this one, or type the lines. A phone's camera app will only show this QR code as text; that is deliberate, so a share never lands in browser history. Do not search for, copy or photograph it with the camera app.`,
   );
   y += 8;
   page.text(side, y + 4, 9, "bold", "KEEP IT SEPARATE");
@@ -402,7 +418,7 @@ export function layoutShare(model: ShareModel): { page: Page; qr: QrMatrix } {
     page.text(MARGIN, textTop + 16 + i * TEXT_ROW, 9, "mono", row);
   });
 
-  const specRows = wrapSpec(shareSpecLines(), width - MARGIN * 2);
+  const specRows = wrapSpec(shareCardSpecLines(), width - MARGIN * 2);
   let specY = height - 40 - specRows.length * SPEC_ROW;
   const holderY = specY - 36;
   page.text(MARGIN, holderY, 8, "sans", "Held by:");

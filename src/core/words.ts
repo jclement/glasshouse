@@ -82,29 +82,38 @@ export function wordsFromDice(rolls: string): string[] {
   });
 }
 
+// "tshirt" and "felttip" read as the list word with its hyphen. "yoyo" is itself a list word, so it
+// is left alone.
+const squashedHyphenated = new Map(
+  [...hyphenatedWords]
+    .map((word) => [word.replace("-", ""), word] as const)
+    .filter(([squashed]) => !wordSet.has(squashed)),
+);
+
 /**
  * The canonical form that is fed to the key derivation: the words, lowercase, as spelled in the EFF
  * list, joined by single spaces. People type separators freely (spaces, commas, dots, underscores,
- * and hyphens between words), so all of those are accepted; a hyphen that is part of a list word
- * ("t-shirt") is kept, and one between words ("able-acid") is a separator.
+ * hyphens and the dashes a phone or word processor substitutes), so all of those are accepted.
+ * The four list words that contain a hyphen ("t-shirt") are kept whole however they were typed
+ * ("t-shirt", "t shirt", "t\u2013shirt", "tshirt"); the first half of each is not a word of its
+ * own, so two list words can never be mistaken for one.
  */
 export function normalizePassphrase(input: string): string {
-  const words: string[] = [];
-  const tokens = input
+  const parts = input
     .normalize("NFKC")
     .toLowerCase()
-    .split(/[\s,._]+/)
-    .filter((token) => token.length > 0);
-  for (const token of tokens) {
-    const parts = token.split("-").filter((part) => part.length > 0);
-    for (let i = 0; i < parts.length; i++) {
-      const joined = `${parts[i]}-${parts[i + 1]}`;
-      if (hyphenatedWords.has(joined)) {
-        words.push(joined);
-        i++;
-      } else {
-        words.push(parts[i] ?? "");
-      }
+    .replace(/[\u2010-\u2015\u2212]/g, "-")
+    .split(/[\s,._-]+/)
+    .filter((part) => part.length > 0);
+  const words: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i] ?? "";
+    const joined = `${part}-${parts[i + 1]}`;
+    if (hyphenatedWords.has(joined)) {
+      words.push(joined);
+      i++;
+    } else {
+      words.push(squashedHyphenated.get(part) ?? part);
     }
   }
   return words.join(" ");

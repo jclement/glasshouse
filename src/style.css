@@ -281,7 +281,8 @@ a:focus-visible {
   outline-offset: 1px;
 }
 
-button {
+button,
+label.button {
   background: var(--color-surface);
   color: var(--color-body);
   border: 1px solid var(--color-border);
@@ -291,8 +292,17 @@ button {
   font: inherit;
   cursor: pointer;
 }
-button:hover:not(:disabled) {
+button:hover:not(:disabled),
+label.button:hover {
   background: var(--color-hover);
+}
+label.button {
+  display: inline-flex;
+  align-items: center;
+}
+label.button:focus-within {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
 }
 button:disabled {
   opacity: 0.5;

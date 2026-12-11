@@ -148,6 +148,13 @@ describe("sheet and pdf", () => {
     for (const needle of ["SHARE FORMAT", "GF(256)", "0x11b", "Lagrange", "128 bytes"]) {
       expect(card).toContain(needle);
     }
+    // A card can be held by someone with no sheet: it must carry the alphabet and the line rule.
+    const flat = card.replace(/\s+/g, " ");
+    for (const needle of ["Crockford base32", "most significant bit first", "LINES", "SHA-256"]) {
+      expect(flat).toContain(needle);
+    }
+    expect(flat).not.toContain("rules above");
+    expect(flat).not.toContain("KDF above");
     const base = {
       label: "",
       created: "2026-12-11",
@@ -209,5 +216,23 @@ describe("sheet and pdf", () => {
       paper: "letter",
     });
     expect(decodeQr(qr)).toBe(encodeBase32(bytes as Uint8Array));
+  });
+
+  test("the first instruction prefers a saved copy and warns about the live address", async () => {
+    const payload = await encrypt("x", PASSPHRASE, { kdf: FAST });
+    const layout = layoutSheet({
+      label: "",
+      created: "2026-12-11",
+      payload,
+      ecc: "M",
+      paper: "letter",
+      handling: { kind: "separate" },
+    });
+    const printed = (layout.pages[0]?.ops ?? [])
+      .flatMap((op) => (op.kind === "text" ? [op.text] : []))
+      .join(" ")
+      .replace(/\s+/g, " ");
+    expect(printed).toContain("1. Best: open your saved copy of crypt.html");
+    expect(printed).toContain("only if the address is exactly crypt.owg.me");
   });
 });

@@ -6,7 +6,7 @@
 //   2. bare base32, e.g. copied out of a link;
 //   3. the numbered, checksummed lines printed under the QR code.
 
-import { Base32Error, decodeBase32, LINE_LABEL, normalizeBase32, parseLines } from "./base32.ts";
+import { Base32Error, decodeBase32, normalizeBase32, parseLabel, parseLines } from "./base32.ts";
 import { CryptError, FORMAT_VERSION, fingerprint, parseHeader } from "./format.ts";
 import { parseShare, SHARE_VERSION, type Share, ShareError } from "./shamir.ts";
 
@@ -36,11 +36,33 @@ function extractCode(text: string): string {
   let body = text.trim();
   const hash = body.lastIndexOf("#");
   if (hash >= 0) body = body.slice(hash + 1);
-  const firstToken = body.split(/\s+/)[0] ?? "";
-  if (LINE_LABEL.test(firstToken) && body.split(/\s+/).length >= 3) {
+  const rows = body
+    .split(/\r?\n/)
+    .map((row) => row.trim().split(/\s+/))
+    .filter((tokens) => tokens[0] !== "");
+  // Printed lines: any row that starts with a label like "03/14" puts the whole text in line mode,
+  // so a typo in the first label, or a heading pasted along with the lines, is named as such.
+  const hasLabel = rows.some(
+    (tokens) => tokens.length >= 3 && parseLabel(tokens[0] ?? "") !== null,
+  );
+  if (hasLabel) {
     const { code, problems } = parseLines(body);
     if (problems.length > 0) throw new InputError(problems);
     return code;
+  }
+  // Several rows that each end in a two-character check but carry no label: the labels were left
+  // off. Read as a bare code they would look like data and fail later as a "wrong passphrase".
+  // (The last line can be short: just a group and the check.)
+  if (
+    rows.length >= 2 &&
+    rows.every(
+      (tokens, i) =>
+        tokens.length >= (i === rows.length - 1 ? 2 : 3) && tokens.at(-1)?.length === 2,
+    )
+  ) {
+    throw new InputError([
+      'These look like the printed lines, but each line needs its number at the start, like "01/14". Type the number of every line.',
+    ]);
   }
   return normalizeBase32(body);
 }

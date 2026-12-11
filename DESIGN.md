@@ -69,10 +69,13 @@ passphrase without the app.
    two small `@noble` libraries, `jsqr`, and two vendored files.
 2. **CSP computed from the file.** `build.ts` hashes the exact inlined script and style and puts
    `connect-src 'none'`, `default-src 'none'` in a `<meta>` (works from `file://`) and in `_headers`.
-   The page then tries to break its own policy (selfcheck.ts), reads the policy text back, and shows
-   the result. CSP cannot stop navigation (`location.href = …?secret`), so the audit also forbids
-   navigation APIs and programmatic clicks outside the download helper. The audit is a tripwire
-   over our code and our dependencies, not a proof; the proof of "no requests" is the browser
+   The page then tries to break its own policy (selfcheck.ts), reads the policy text back and
+   requires the strict directives exactly (`default-src 'none'`, `connect-src 'none'`,
+   `img-src data:`, and no other source anywhere), and shows the result. Blocking one request is
+   not enough: a policy that allows a named collector blocks `probe.invalid` too. CSP cannot stop navigation (`location.href = …?secret`), so the audit also forbids
+   navigation APIs and programmatic clicks outside the download helper. The audit is a pattern
+   tripwire over our code and our dependencies (it catches the obvious forms, not every
+   possible one), not a proof; the proof of "no requests" is the browser
    enforcing the policy, which the end-to-end tests observe.
 3. **Not minified.** Someone verifying the shipped file should be able to read it.
 4. **scrypt, not Argon2.** Memory-hard, in `@noble/hashes`, in Python's standard library, so the
@@ -107,9 +110,20 @@ passphrase without the app.
 13. **Shares are never bundled.** There is no "download all shares" file, and Ctrl/Cmd+P prints only
     the sheet: a share card prints only from its own button. Printing and saving still put a share
     through a printer or a Downloads folder, which the UI says.
-14. **Decrypting forgets.** Clear and the idle timer wipe the secret, the typed passphrase, the
-    shares and the loaded sheet. One key derivation runs at a time. Pasted input is size-capped
-    before it is split or hashed.
+14. **Decrypting forgets.** Clear, and five minutes without keyboard, pointer or touch activity
+    anywhere on the Decrypt tab (counted from the last activity, and armed as soon as anything is
+    loaded or typed), wipe the secret, the typed passphrase, the shares and the loaded sheet. One
+    key derivation runs at a time on the Decrypt tab (Encrypt and "Check my copy" can each run
+    their own). Pasted input is size-capped before it is split or hashed. A link may load a sheet
+    but never a share, and the typo hint does not spell out a masked passphrase.
+15. **The sheet prefers a saved copy.** Step 1 on a sheet is "open your saved crypt.html"; scanning
+    the QR (which opens the live site) is the convenience, with a warning to check the address.
+    A sheet cannot print the hash of the app that made it (a page cannot know its own hash), so the
+    saved copy is matched to a release by `SHA256SUMS`, not by the paper.
+16. **Format compatibility.** Output made before the first review round (commit `c597342`, live
+    for about an hour on 2026-12-11) used a different line label, share layout and
+    hyphenated-word rule under the same version bytes, and is unsupported: if you printed one in
+    that window, make it again. From this point a format change must change the version byte.
 
 ## Threat model
 
@@ -137,5 +151,9 @@ keeping a verified local copy removes the dependency altogether.
 - Printing shares or a sheet exposes them to the printer; the UI says that handwriting is safer.
 - Camera scanning needs a secure context; from `file://` some browsers will not allow it. The
   photo upload and typed lines are the fallbacks.
-- Bundled `jsqr` is the largest dependency (the browser's `BarcodeDetector` is used first where it
-  exists).
+- Bundled `jsqr` is the largest dependency (the live camera uses the browser's `BarcodeDetector`
+  first where it exists; photos always use `jsqr`).
+- The audit is a pattern scan. The deploy job installs `wrangler` from npm without a lockfile for
+  its transitive dependencies while holding the Cloudflare token; it is version-pinned only.
+- Scanning a share with a phone's camera app (rather than the decryptor's Scan button) can offer
+  "search the web" or "copy" for the text; the card says not to.

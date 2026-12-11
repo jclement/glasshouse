@@ -1,7 +1,8 @@
 // Reads QR codes from the camera or from a photo, entirely on this device.
 //
-// Uses the browser's BarcodeDetector where it exists (fast, native) and falls back to the bundled
-// jsQR decoder everywhere else. Frames are decoded in memory and never stored or sent.
+// The live camera uses the browser's BarcodeDetector where it exists (fast, native) and the
+// bundled jsQR decoder everywhere else; photos always use jsQR. Frames are decoded in memory and
+// never stored or sent.
 
 import jsQR from "jsqr";
 
@@ -40,6 +41,8 @@ export async function decodePhoto(file: File): Promise<string | null> {
 
 export interface CameraScan {
   stop(): void;
+  /** Forget the last code seen, so holding the same QR up again is read again. */
+  forget(): void;
 }
 
 /**
@@ -97,6 +100,9 @@ export async function startCamera(
   void tick();
 
   return {
+    forget() {
+      last = "";
+    },
     stop() {
       running = false;
       for (const track of stream.getTracks()) track.stop();

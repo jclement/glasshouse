@@ -76,10 +76,11 @@ jobs:
         run: |
           built=$(sha256sum dist/crypt.html | cut -d' ' -f1)
           echo "built $built"
+          # A transient failure of one request must cost a retry, not the whole job (bash runs with -e).
           for attempt in $(seq 1 18); do
-            live_file=$(curl -fsSL https://crypt.owg.me/crypt.html | sha256sum | cut -d' ' -f1)
-            live_root=$(curl -fsSL https://crypt.owg.me/ | sha256sum | cut -d' ' -f1)
-            live_sums=$(curl -fsSL https://crypt.owg.me/SHA256SUMS | head -1 | cut -d' ' -f1)
+            live_file=$(curl -fsSL https://crypt.owg.me/crypt.html | sha256sum | cut -d' ' -f1) || true
+            live_root=$(curl -fsSL https://crypt.owg.me/ | sha256sum | cut -d' ' -f1) || true
+            live_sums=$(curl -fsSL https://crypt.owg.me/SHA256SUMS | head -1 | cut -d' ' -f1) || true
             echo "attempt $attempt: crypt.html=${live_file:0:12} root=${live_root:0:12} sums=${live_sums:0:12}"
             if [ "$built" = "$live_file" ] && [ "$built" = "$live_root" ] && [ "$built" = "$live_sums" ]; then
               exit 0

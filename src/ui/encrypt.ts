@@ -163,7 +163,15 @@ export function mountEncrypt(root: HTMLElement): void {
       "computer",
     ),
   );
-  const dice = h("textarea", { rows: 3, spellcheck: "false", placeholder: "43521 16253 55421 …" });
+  // The rolls ARE the passphrase, so the browser must not remember them in form history.
+  const dice = h("textarea", {
+    rows: 3,
+    spellcheck: "false",
+    autocomplete: "off",
+    autocapitalize: "off",
+    autocorrect: "off",
+    placeholder: "43521 16253 55421 …",
+  });
   const diceField = field(
     "Dice rolls",
     dice,
@@ -283,7 +291,25 @@ export function mountEncrypt(root: HTMLElement): void {
     ecc: ecc.value as EccLevel,
   });
 
+  // Encrypting again makes a NEW passphrase and replaces the sheet on screen, so while a result is
+  // showing it takes a deliberate second click (a person who only wanted a different paper size
+  // would otherwise lose the words they have just written down).
+  let resultShowing = false;
+  let renewArmed = false;
+  let renewTimer: ReturnType<typeof setTimeout> | undefined;
+  const disarmRenew = () => {
+    renewArmed = false;
+    clearTimeout(renewTimer);
+    button.textContent = "Encrypt";
+  };
   button.addEventListener("click", async () => {
+    if (resultShowing && !renewArmed) {
+      renewArmed = true;
+      button.textContent = "This makes a NEW passphrase. Click again to replace the sheet";
+      renewTimer = setTimeout(disarmRenew, 6000);
+      return;
+    }
+    disarmRenew();
     replace(formMessage);
     const settings = readSettings();
     if (settings.secret.trim() === "") {
@@ -323,7 +349,9 @@ export function mountEncrypt(root: HTMLElement): void {
     try {
       const result = await buildResult(settings, chosenWords, progress.set);
       replace(formMessage);
+      resultShowing = true;
       showResult(output, result, () => {
+        resultShowing = false;
         secret.value = "";
         dice.value = "";
         replace(output, notice("info", "Cleared. Your sheet appears here."));
@@ -470,6 +498,7 @@ function showResult(output: HTMLElement, result: Result, startOver: () => void):
     spellcheck: "false",
     autocomplete: "off",
     autocapitalize: "off",
+    autocorrect: "off",
     placeholder: "Type the words back, in order",
   });
   const confirmButton = h("button", { type: "button" }, "Check my copy");

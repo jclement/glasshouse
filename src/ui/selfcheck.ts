@@ -31,6 +31,48 @@ function waitForViolation(directive: string, timeoutMs: number): Promise<boolean
   });
 }
 
+/** Directives that must be exactly this, with no other source, for the page to be sandboxed. */
+const REQUIRED_DIRECTIVES: Record<string, string> = {
+  "default-src": "'none'",
+  "connect-src": "'none'",
+  "img-src": "data:",
+  "form-action": "'none'",
+  "base-uri": "'none'",
+  "object-src": "'none'",
+  "frame-src": "'none'",
+};
+
+/**
+ * Reads the policy text and says whether it is the strict one. Blocking probe.invalid proves
+ * little on its own: a policy that allows one named host blocks that too. So the directives are
+ * compared exactly, and any directive not listed (script-src-elem, worker-src, ...) must also
+ * allow nothing but 'none' or 'self'-less hashes.
+ */
+export function judgePolicy(content: string | null): { ok: boolean; problems: string[] } {
+  if (content === null) return { ok: false, problems: ["no policy in the page"] };
+  const problems: string[] = [];
+  const seen = new Map<string, string>();
+  for (const part of content.split(";")) {
+    const tokens = part.trim().split(/\s+/).filter(Boolean);
+    const name = tokens.shift()?.toLowerCase();
+    if (name && !seen.has(name)) seen.set(name, tokens.join(" "));
+  }
+  for (const [name, wanted] of Object.entries(REQUIRED_DIRECTIVES)) {
+    const got = seen.get(name);
+    if (got !== wanted) problems.push(`${name} is ${got === undefined ? "missing" : `"${got}"`}`);
+  }
+  for (const [name, value] of seen) {
+    if (name in REQUIRED_DIRECTIVES) continue;
+    // Anything else may only restrict (a hash or nonce for our own script and style, or 'none').
+    const loose = value
+      .split(/\s+/)
+      .filter(Boolean)
+      .filter((source) => !/^'(none|sha256-[A-Za-z0-9+/=]+|unsafe-hashes)'$/.test(source));
+    if (loose.length > 0) problems.push(`${name} allows ${loose.join(" ")}`);
+  }
+  return { ok: problems.length === 0, problems };
+}
+
 /** Attempts a fetch and an image load to an unroutable host and reports whether CSP blocked both. */
 export async function probeNetwork(): Promise<NetworkProbe> {
   const details: string[] = [];
@@ -56,11 +98,12 @@ export async function probeNetwork(): Promise<NetworkProbe> {
   );
 
   const policy = document.querySelector('meta[http-equiv="Content-Security-Policy"]');
+  const verdict = judgePolicy(policy?.getAttribute("content") ?? null);
   details.push(
-    policy
-      ? "Content-Security-Policy is present in the page"
-      : "NO Content-Security-Policy in the page",
+    verdict.ok
+      ? "The page's Content-Security-Policy forbids every outside connection, image, script and frame"
+      : `The page's Content-Security-Policy is NOT the strict one: ${verdict.problems.join("; ")}`,
   );
 
-  return { blocked: fetchBlocked && imageBlocked && policy !== null, details };
+  return { blocked: fetchBlocked && imageBlocked && verdict.ok, details };
 }
