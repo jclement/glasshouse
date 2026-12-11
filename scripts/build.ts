@@ -139,7 +139,9 @@ export async function build(options: BuildOptions = {}): Promise<BuildResult> {
       "  Referrer-Policy: no-referrer",
       "  Permissions-Policy: camera=(self), microphone=(), geolocation=(), payment=(), usb=(), bluetooth=()",
       "  Cross-Origin-Opener-Policy: same-origin",
-      "  Cache-Control: public, max-age=0, must-revalidate",
+      // no-transform asks Cloudflare not to rewrite the page (e.g. auto-injecting its analytics
+      // beacon): the served bytes must be exactly the file whose hash is published.
+      "  Cache-Control: no-transform, public, max-age=0, must-revalidate",
       "",
     ].join("\n"),
   );
