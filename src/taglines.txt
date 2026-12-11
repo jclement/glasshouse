@@ -1,0 +1,220 @@
+Paper: the only cloud nobody can reach.
+Ink is slow to leak.
+Break glass in case of forgotten password.
+Your future self says thanks. Probably.
+No server was consulted in the making of this sheet.
+Eight words between you and a very bad day.
+Secrets, but make them printable.
+Trust nothing. Print everything.
+The apocalypse-ready password manager.
+Works when the Wi-Fi doesn't.
+One file. No friends. No phoning home.
+Encrypted at rest. Literally at rest, in a drawer.
+Diceware: because your cat's name is not a key.
+Cold storage, now with extra cold.
+It's not paranoia if the printer really has a hard drive.
+Hope for the best. Print for the rest.
+Reads like a ransom note. Behaves like a vault.
+Brute force would like a word. Several, in fact.
+Your safe deposit box called. It wants a QR code.
+Memory-hard so attackers are memory-sad.
+Lose the passphrase, lose the secret. No pressure.
+Thirteen bits per word, none of them 'password'.
+Offline since before it was cool.
+Drawer-grade security, audited by nobody yet.
+The sheet remembers so you don't have to.
+Entropy, hand-delivered.
+Because 'I'll remember it' is a famous last sentence.
+For the day the authenticator app is in the lake.
+Crypto you can hold in your hand.
+Zero bytes uploaded. Zero regrets.
+The network is blocked. The browser promised.
+Nothing leaves this page except you, eventually.
+A fireproof safe's best friend.
+Print it, hide it, forget it, find it.
+Secrets with an expiry date of never.
+If you can read this, so can the apocalypse.
+Four horsemen, one passphrase.
+Gutenberg would be proud and slightly confused.
+Not your keys, not your coins. Your sheet, your problem.
+Bring your own passphrase to the end of the world.
+Made for the worst day, used on the worst day.
+Boring on purpose.
+One HTML file to rule the rest.
+Verify, then trust. In that order.
+Open source, so you can doubt it properly.
+The checksum is right here. Look at it.
+Reproducible builds: trust, but diff.
+No cookies, no analytics, no nonsense.
+Carbon-based storage, silicon-free.
+Typing 160 characters from paper builds character.
+Base32: for people who hate lowercase L.
+Zero is not O. We checked.
+Line checks, because typos are forever.
+Turn your secret into a hobby craft project.
+Fold along the dotted line. Do not fold the QR.
+Restores secrets at the speed of a bad weekend.
+Your passphrase should not be on this sheet. Really.
+Split it three ways. Trust two of them.
+Shamir would be pleased. Shamir is also very busy.
+Any two of three. Or three of five. Or panic.
+One share is a secret. Two shares are a plan.
+The more shares, the more Christmas cards you must send.
+Distributed trust, hand-delivered.
+Your family may now hold your passphrase hostage.
+Trust, but divide by n.
+A secret shared is a secret halved. Mathematically.
+Nobody ever lost data to a spare copy.
+Backups are a belief system.
+Store one in the garage. Resent it forever.
+The envelope in the filing cabinet got an upgrade.
+Fireproof, floodproof, fool-resistant.
+Test the restore. Seriously. Do it now.
+A backup you've never restored is a rumor.
+Make the sheet before you need the sheet.
+Disaster recovery for people with a printer.
+Because the cloud is just someone else's rain.
+Stop emailing yourself passwords.
+Sticky notes are not a threat model.
+If it's on a monitor edge, it's not a secret.
+Mildly smug about its threat model.
+Defends against hackers. Less so against toddlers.
+Keep away from open flames and enthusiastic shredders.
+Lamination is optional but emotionally supportive.
+Print on acid-free paper. Your heirs will notice.
+Good for fifty years, or until the coffee spill.
+Ages gracefully, unlike most software.
+Designed to outlive its own website.
+The spec is on the page. So is the apology.
+Source code included. Opinions free of charge.
+Written once, read when everything's on fire.
+Forgot your passphrase? Bold strategy.
+Do not photograph the passphrase. We mean it.
+Your phone camera is a scanner now. Weird times.
+Scan me, but only when it matters.
+The QR code is not a coupon.
+Square, black-and-white, and quietly important.
+All the drama of a vault, none of the door.
+Reading paper is easy. Hence the encryption.
+Quietly competent since this morning.
+Probably the most boring thing you'll ever trust.
+Do the dull thing now, skip the drama later.
+A tidy way to say 'in case I get hit by a bus'.
+Hit-by-a-bus planning, now with typography.
+For people who read the whole terms of service.
+Reads the fine print so the fine print doesn't read you.
+Tamper-evident, panic-tolerant.
+Poly1305 says no to your tampering.
+Authenticated encryption: it knows when you touched it.
+Memory-hard, patience-soft.
+Slow on purpose. It's a feature.
+Spends 128 megabytes so attackers must spend more.
+Scrypt: the KDF that makes GPUs sigh.
+Twenty-four byte nonce, zero byte regrets.
+Random like a pair of dice. Because it is.
+Roll the dice. Literally, if you like.
+Seven thousand seven hundred seventy-six reasons to relax.
+Words chosen by physics, not by you.
+Correct horse battery staple, but more of it.
+That comic was right. Sorry.
+Mnemonic enough to memorize, strong enough to ignore.
+Passphrase: long, weird, yours.
+The strongest link is a pencil.
+Handwriting: still unhackable.
+Pencil recommended. Pens run, pencils endure.
+Say it out loud. Don't. Write it down.
+Please do not store this next to the router password.
+The password to your password manager lives here.
+When 'forgot password' leads nowhere.
+No reset link. No support ticket. Just paper.
+Customer support: you, with a flashlight.
+Support hours: whenever the power is out.
+Fully functional during a blackout, given daylight.
+Works on a plane. Works in a bunker.
+Compatible with every printer except the one that's jammed.
+Tested on browsers, not on spills.
+Zero dependencies in spirit. Four in practice.
+Four tiny libraries walk into a bundle.
+Auditable in an afternoon, with coffee.
+Small enough to read. Dull enough to trust.
+Less code, fewer places for bugs to hide.
+Verified by math, and a spreadsheet of doubts.
+Reference decryptor included. Python, naturally.
+If the website dies, the spec lives on paper.
+The site is a convenience. The sheet is the product.
+No account. No email. No newsletter.
+Never asks for your name. Never wanted it.
+We don't have your data. Awkward for marketing.
+Privacy policy: there's nothing to see here.
+GDPR-compliant by having nothing.
+No terms to accept. Just read the page.
+Free as in nobody is watching.
+Brought to you by a drawer and a dream.
+Sleep better. Tell nobody where it's hidden.
+Where did I put that sheet? A future adventure.
+Hide it well. Remember where. Tell one person.
+Tell your executor. Not the dog.
+Estate planning for the digitally inclined.
+The will says 'see sheet'.
+Digital legacy, minus the lawyers.
+Hand your family a key, not a puzzle.
+Emergency access, with a very slow door.
+In an emergency, read this first.
+Panic-friendly instructions, printed in large type.
+Read it calmly. The checksum already did.
+Everything you need is on the page. Including calm.
+The calm after the storm, in 12-point Courier.
+Courier: the font that never lets you down.
+Courier at 9 points: legible and slightly dramatic.
+Monospace for the emotionally precise.
+Typed by a machine, doubted by a human.
+Unsuitable for sharing with strangers on the internet.
+Do not post a photo of this sheet. Not even a cute one.
+Looks like a boarding pass. Is not.
+A little QR, a lot of math.
+The mathematics is on your side.
+Bits in, paper out, sleep in between.
+Secrets deserve a better home than 'notes.txt'.
+Not a notes app. Please stop.
+Goodbye, 'passwords_final_FINAL.docx'.
+Spreadsheets are not vaults. Neither are screenshots.
+You are one dead phone away from needing this.
+When the hardware token takes a swim.
+Two-factor recovery codes: now with a home.
+Recovery codes belong on paper. They always did.
+Printed once, filed forever.
+File under: later, regrettably.
+A good sheet is boring on a Tuesday.
+The best outcome is never opening this.
+Hoping to be wasted effort, forever.
+Prepared, not paranoid. Mostly.
+Resilience is just redundancy with better branding.
+Your secrets, in a form your kids can inherit.
+Cryptography so the humans can relax.
+Sleep-inducing cryptography, as it should be.
+Built to be forgotten about, then found.
+Quietly doing nothing until the worst day.
+Eyes on the checksum, not on the clock.
+Check twice. Print once.
+The page is the proof.
+Verify the file. Trust the math. Hide the paper.
+A hash a day keeps the impostor away.
+Compare the hash. It takes ten seconds.
+If the hashes differ, close the tab.
+Airplane mode: optional, not required.
+Pull the plug if it makes you feel better. It works.
+Even the network pill is skeptical.
+The browser says no to the network. We agree.
+Content-Security-Policy: connect-src 'none'. Say it again.
+Locked down like a very small bank.
+No outbound traffic. Not even a sigh.
+Everything stays between you and your printer. Hmm.
+Printers remember. That's why the key stays off the page.
+The printer sees ciphertext. The printer shrugs.
+Hide the key. Show the paper.
+Ciphertext is just very organized noise.
+Noise, arranged by a very careful adult.
+Gibberish with a purpose.
+Looks random. Is random. Is not random.
+Unreadable by design, recoverable by intent.
+Your secret, in a form only you can read. Eventually.

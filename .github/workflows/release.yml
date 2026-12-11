@@ -1,0 +1,37 @@
+# A pushed v* tag is the release: rebuild from the tag, prove the build reproduces, attest it,
+# publish the file with its hashes, and deploy exactly those bytes.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+      - run: sudo apt-get update && sudo apt-get install -y poppler-utils
+      - run: bun install --frozen-lockfile
+      - run: bunx playwright-core install --with-deps chromium
+      - run: mise run check
+      - run: mise run build
+        env:
+          CRYPT_REQUIRE_CLEAN: "1"
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/crypt.html
+            dist/SHA256SUMS
+      - name: Publish release files
+        run: gh release create "$GITHUB_REF_NAME" dist/crypt.html dist/SHA256SUMS --generate-notes --verify-tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Deploy to Cloudflare
+        run: wrangler deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

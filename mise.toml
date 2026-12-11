@@ -1,0 +1,117 @@
+[tools]
+bun = "1.4.5"
+node = "26.14.0"
+"npm:wrangler" = "4.168.0"
+
+[env]
+_.path = ["{{config_root}}/node_modules/.bin"]
+
+[tasks.setup]
+description = "Install dependencies (frozen lockfile once one exists)"
+run = "bun install"
+
+[tasks.build]
+description = "Build dist/: the single self-contained crypt.html plus SHA256SUMS and _headers"
+run = "bun scripts/build.ts"
+
+[tasks.dev]
+description = "Rebuild on change and serve dist/ on $PORT (default 5173); run in its own herdr tab"
+run = "bun scripts/dev.ts"
+
+[tasks.test]
+description = "Unit tests (crypto, formats, QR round trip, PDF structure)"
+run = "bun test tests/unit"
+
+[tasks."test:e2e"]
+description = "Browser tests against the built file: full encrypt/decrypt round trips and a no-network proof"
+depends = ["build"]
+run = "bun test tests/e2e --timeout 120000"
+
+[tasks.typecheck]
+description = "Type-check the whole project"
+run = "tsc --noEmit"
+
+[tasks.lint]
+description = "Lint and check formatting (never mutates)"
+run = "biome check ."
+
+[tasks.fmt]
+description = "Format the code"
+run = "biome check --write ."
+
+[tasks.audit]
+description = "Static no-network audit of the source and of the built file"
+depends = ["build"]
+run = "bun scripts/audit.ts"
+
+[tasks.repro]
+description = "Build twice from scratch and fail unless both builds are byte-identical"
+run = "bun scripts/repro.ts"
+
+[tasks.check]
+description = "The gate: typecheck, lint, unit tests, audit, reproducible build, browser tests"
+run = [
+  "mise run typecheck",
+  "mise run lint",
+  "mise run test",
+  "mise run audit",
+  "mise run repro",
+  "mise run test:e2e",
+]
+
+[tasks."dev:reset"]
+description = "Remove build output and local wrangler state"
+run = "rm -rf dist .wrangler test-results"
+
+[tasks.deploy]
+description = "Deploy dist/ to Cloudflare (refuses a dirty tree: the deployed hash must match a commit)"
+run = "bun scripts/deploy.ts"
+
+[tasks.release]
+description = "Interactive release: bump version, tag, and push (CI builds, attests and deploys)"
+run = """
+#!/bin/bash
+set -e
+
+CURRENT_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.0.0")
+echo "Current version: $CURRENT_TAG"
+
+VERSION_NUM=${CURRENT_TAG#v}
+IFS='.' read -r MAJOR MINOR PATCH <<< "$VERSION_NUM"
+
+NEXT_PATCH="v$MAJOR.$MINOR.$((PATCH + 1))"
+NEXT_MINOR="v$MAJOR.$((MINOR + 1)).0"
+NEXT_MAJOR="v$((MAJOR + 1)).0.0"
+
+echo ""
+echo "Select release type:"
+echo "  1) patch  → $NEXT_PATCH"
+echo "  2) minor  → $NEXT_MINOR"
+echo "  3) major  → $NEXT_MAJOR"
+echo "  q) quit"
+echo ""
+read -p "Choice [1]: " CHOICE
+CHOICE=${CHOICE:-1}
+
+case $CHOICE in
+    1) NEW_VERSION=$NEXT_PATCH ;;
+    2) NEW_VERSION=$NEXT_MINOR ;;
+    3) NEW_VERSION=$NEXT_MAJOR ;;
+    q|Q) echo "Cancelled."; exit 0 ;;
+    *) echo "Invalid choice"; exit 1 ;;
+esac
+
+echo ""
+echo "Creating release: $NEW_VERSION"
+git tag -a "$NEW_VERSION" -m "Release $NEW_VERSION"
+echo "Created tag: $NEW_VERSION"
+
+read -p "Push tag to origin? [Y/n]: " CONFIRM
+CONFIRM=${CONFIRM:-Y}
+if [[ "$CONFIRM" =~ ^[Yy]$ ]]; then
+    git push origin "$NEW_VERSION"
+    echo "Pushed. CI will build, attest and deploy."
+else
+    echo "Tag created locally. Push with: git push origin $NEW_VERSION"
+fi
+"""

@@ -1,0 +1,104 @@
+// Entry point: builds the page chrome, wires the tabs, and starts the network self-probe.
+
+import { COMMIT, VERSION } from "./core/constants.ts";
+import taglinesText from "./taglines.txt";
+import { mountAbout } from "./ui/about.ts";
+import { mountDecrypt } from "./ui/decrypt.ts";
+import { h, replace } from "./ui/dom.ts";
+import { mountEncrypt } from "./ui/encrypt.ts";
+import { type NetworkProbe, probeNetwork } from "./ui/selfcheck.ts";
+
+type TabName = "encrypt" | "decrypt" | "verify";
+
+const TABS: Array<[TabName, string]> = [
+  ["encrypt", "Encrypt"],
+  ["decrypt", "Decrypt"],
+  ["verify", "Verify"],
+];
+
+function randomTagline(): string {
+  const lines = taglinesText.split("\n").filter((line) => line.trim() !== "");
+  return lines[Math.floor(Math.random() * lines.length)] ?? "";
+}
+
+function start(): void {
+  const app = document.getElementById("app");
+  if (!app) return;
+
+  const panels: Record<TabName, HTMLElement> = {
+    encrypt: h("main", { id: "panel-encrypt", role: "tabpanel" }),
+    decrypt: h("main", { id: "panel-decrypt", role: "tabpanel" }),
+    verify: h("main", { id: "panel-verify", role: "tabpanel" }),
+  };
+  const tabButtons = new Map<TabName, HTMLButtonElement>();
+  const networkPill = h(
+    "span",
+    {
+      class: "pill pill-wait",
+      title: "Whether the browser is blocking all network access from this page",
+    },
+    "checking network…",
+  );
+
+  const select = (name: TabName) => {
+    for (const [tab, panel] of Object.entries(panels) as Array<[TabName, HTMLElement]>) {
+      panel.hidden = tab !== name;
+      tabButtons.get(tab)?.setAttribute("aria-selected", String(tab === name));
+    }
+  };
+  const tabs = h(
+    "nav",
+    { class: "tabs", role: "tablist" },
+    ...TABS.map(([name, text]) => {
+      const button = h(
+        "button",
+        { type: "button", role: "tab", "aria-controls": `panel-${name}` },
+        text,
+      );
+      button.addEventListener("click", () => select(name));
+      tabButtons.set(name, button);
+      return button;
+    }),
+  );
+
+  const probe: Promise<NetworkProbe> = probeNetwork();
+  void probe.then((result) => {
+    networkPill.className = `pill ${result.blocked ? "pill-ok" : "pill-bad"}`;
+    networkPill.textContent = result.blocked ? "network blocked" : "NOT SANDBOXED";
+  });
+
+  mountEncrypt(panels.encrypt);
+  const decryptTab = mountDecrypt(panels.decrypt);
+  mountAbout(panels.verify, probe);
+
+  replace(
+    app,
+    h(
+      "header",
+      { class: "topbar no-print" },
+      h("span", { class: "brand" }, "crypt"),
+      h("span", { class: "brand-sub" }, "break-glass sheets"),
+      tabs,
+      networkPill,
+    ),
+    panels.encrypt,
+    panels.decrypt,
+    panels.verify,
+    h(
+      "footer",
+      { class: "footer no-print" },
+      `(C) 2026 Jeff Clement, v${VERSION} (${COMMIT.slice(0, 7)})  ·  ${randomTagline()}`,
+    ),
+  );
+
+  // A scanned QR code opens this page with the payload in the URL fragment.
+  const fragment = location.hash.slice(1);
+  if (fragment.length > 0) {
+    select("decrypt");
+    decryptTab.add(fragment);
+  } else {
+    select("encrypt");
+  }
+}
+
+start();

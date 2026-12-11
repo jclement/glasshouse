@@ -1,0 +1,15 @@
+#:schema node_modules/wrangler/config-schema.json
+# Static assets only: there is no Worker script. Cloudflare serves dist/ as-is, so what is
+# deployed is exactly the file the build produced (and the _headers file beside it).
+name = "crypt"
+compatibility_date = "2026-12-01"
+
+[assets]
+directory = "./dist"
+# Serve paths literally: /crypt.html must stay /crypt.html, not redirect to /crypt.
+html_handling = "none"
+not_found_handling = "none"
+
+[[routes]]
+pattern = "crypt.owg.me"
+custom_domain = true
