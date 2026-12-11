@@ -15,11 +15,13 @@ import {
   leaksPassphrase,
   localLink,
   openCopyCheck,
+  overlappingWords,
   pdfRawText,
   pdfText,
   pdfToPngs,
   saveDownload,
   tempDir,
+  wordBoxes,
 } from "./helpers.ts";
 
 let browser: Browser;
@@ -201,6 +203,40 @@ describe("a sheet on paper", () => {
     expect(await page.getByRole("button", { name: "Decrypt", exact: true }).isDisabled()).toBe(
       true,
     );
+    await page.close();
+  }, 120_000);
+});
+
+describe("the printed pages have no colliding text", () => {
+  // Checks the real PDF with poppler's own text boxes, so the font metrics are the real ones.
+  const longLabel =
+    "Home safe, router, NAS, and the spare key under the third flowerpot on the left";
+  for (const paper of ["letter", "a4"] as const) {
+    for (const handling of ["separate", "handwrite", "shares"] as const) {
+      test(`${paper}, ${handling}: sheet${handling === "shares" ? " and every share card" : ""}`, async () => {
+        const { page } = await openApp();
+        await encryptViaUi(page, { secret: "overlap check", label: longLabel, handling, paper });
+        const files = [await saveDownload(page, "Download sheet PDF", dir)];
+        if (handling === "shares") {
+          for (const n of [1, 2, 3]) files.push(await saveDownload(page, `Share ${n} PDF`, dir));
+        }
+        for (const file of files) {
+          const boxes = await wordBoxes(file);
+          expect(boxes.flat().length).toBeGreaterThan(40);
+          expect(overlappingWords(boxes)).toEqual([]);
+        }
+        await page.close();
+      }, 120_000);
+    }
+  }
+
+  test("a long ciphertext that flows onto continuation pages does not collide either", async () => {
+    const { page } = await openApp();
+    await encryptViaUi(page, { secret: "long secret line ".repeat(60), handling: "shares" });
+    const sheet = await saveDownload(page, "Download sheet PDF", dir);
+    const boxes = await wordBoxes(sheet);
+    expect(boxes.length).toBeGreaterThan(1);
+    expect(overlappingWords(boxes)).toEqual([]);
     await page.close();
   }, 120_000);
 });

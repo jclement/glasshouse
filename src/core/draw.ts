@@ -37,23 +37,37 @@ export const PAPER_SIZES: Record<Paper, { width: number; height: number }> = {
   a4: { width: 595, height: 842 },
 };
 
-// Width of one character as a fraction of the font size. Courier is exactly 0.6. The two
-// Helvetica numbers are deliberately a little wide so wrapped text never overruns its column.
-const CHAR_WIDTH: Record<Font, number> = { mono: 0.6, sans: 0.52, bold: 0.58 };
-
-export function textWidth(font: Font, size: number, text: string): number {
-  return text.length * size * CHAR_WIDTH[font];
+// Width of one character as a fraction of the font size. Courier is exactly 0.6 for every
+// character. For the two Helvetica faces the widths differ a lot by case (capitals are about 40%
+// wider than lowercase), so a single average badly under-measures an all-caps title and lets
+// neighbouring text overlap it. These values are close to Helvetica's real metrics, rounded UP, so
+// layout errs towards a little extra space rather than a collision.
+function charWidth(font: Font, char: string): number {
+  if (font === "mono") return 0.6;
+  const bold = font === "bold";
+  if (char === " ") return 0.28;
+  if (char === "M" || char === "W") return 0.95;
+  if (char === "m" || char === "w") return bold ? 0.89 : 0.83;
+  if (char >= "A" && char <= "Z") return bold ? 0.75 : 0.72;
+  if (char >= "a" && char <= "z") return bold ? 0.58 : 0.53;
+  if (char >= "0" && char <= "9") return 0.56;
+  return 0.45;
 }
 
-/** Greedy word wrap to a pixel width using the approximate character widths above. */
+export function textWidth(font: Font, size: number, text: string): number {
+  let ems = 0;
+  for (const char of text) ems += charWidth(font, char);
+  return ems * size;
+}
+
+/** Greedy word wrap to a width in points, using the per-character widths above. */
 export function wrapText(font: Font, size: number, width: number, text: string): string[] {
-  const maxChars = Math.max(8, Math.floor(width / (size * CHAR_WIDTH[font])));
   const lines: string[] = [];
   for (const paragraph of text.split("\n")) {
     let current = "";
     for (const word of paragraph.split(" ")) {
       const candidate = current === "" ? word : `${current} ${word}`;
-      if (candidate.length > maxChars && current !== "") {
+      if (current !== "" && textWidth(font, size, candidate) > width) {
         lines.push(current);
         current = word;
       } else {

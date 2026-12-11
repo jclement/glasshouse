@@ -44,6 +44,7 @@ export interface EncryptOptions {
   threshold?: number;
   total?: number;
   dice?: string;
+  paper?: "letter" | "a4";
 }
 
 export interface Encrypted {
@@ -62,6 +63,7 @@ export async function encryptViaUi(page: Page, options: EncryptOptions): Promise
     await page.getByLabel("Total shares").selectOption(String(options.total ?? 3));
     await page.getByLabel("Shares needed").selectOption(String(options.threshold ?? 2));
   }
+  if (options.paper) await page.getByLabel("Paper", { exact: true }).selectOption(options.paper);
   if (options.dice) {
     await page.getByLabel("Where the words come from").selectOption("dice");
     await page.getByLabel("Dice rolls").fill(options.dice);
@@ -185,4 +187,54 @@ export function extractLines(text: string): string[] {
 export function leaksPassphrase(text: string, words: string[]): boolean {
   const flat = text.toLowerCase().replace(/\s+/g, " ");
   return words.slice(1).some((word, i) => flat.includes(`${words[i]} ${word}`));
+}
+
+export interface WordBox {
+  text: string;
+  xMin: number;
+  yMin: number;
+  xMax: number;
+  yMax: number;
+}
+
+/** Every word on every page of a PDF with its bounding box, from poppler's own text layout. */
+export async function wordBoxes(path: string): Promise<WordBox[][]> {
+  const html = await run(["pdftotext", "-bbox", path, "-"]);
+  const pages = html.split(/<page /).slice(1);
+  return pages.map((page) =>
+    [
+      ...page.matchAll(
+        /<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">([^<]*)<\/word>/g,
+      ),
+    ].map((m) => ({
+      xMin: Number(m[1]),
+      yMin: Number(m[2]),
+      xMax: Number(m[3]),
+      yMax: Number(m[4]),
+      text: m[5] ?? "",
+    })),
+  );
+}
+
+/**
+ * Pairs of words whose boxes overlap by more than a sliver. Run on the real PDF, so it uses the
+ * real font metrics, which no estimate in the layout code can; it catches text colliding with
+ * other text (a title over its subtitle, the footer over the spec) whatever the cause.
+ */
+export function overlappingWords(pages: WordBox[][]): string[] {
+  const clashes: string[] = [];
+  pages.forEach((words, pageIndex) => {
+    for (let i = 0; i < words.length; i++) {
+      for (let j = i + 1; j < words.length; j++) {
+        const a = words[i] as WordBox;
+        const b = words[j] as WordBox;
+        const overlapX = Math.min(a.xMax, b.xMax) - Math.max(a.xMin, b.xMin);
+        const overlapY = Math.min(a.yMax, b.yMax) - Math.max(a.yMin, b.yMin);
+        if (overlapX > 1 && overlapY > 1) {
+          clashes.push(`page ${pageIndex + 1}: "${a.text}" overlaps "${b.text}"`);
+        }
+      }
+    }
+  });
+  return clashes;
 }
