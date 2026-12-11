@@ -13,6 +13,7 @@ import {
   extractLines,
   launch,
   localLink,
+  pdfRawText,
   pdfText,
   pdfToPngs,
   saveDownload,
@@ -154,7 +155,9 @@ describe("a sheet on paper", () => {
     // The same sheet restored by typing its printed lines, with a differently written passphrase.
     const { page: typed } = await openApp();
     await typed.getByRole("tab", { name: "Decrypt" }).click();
-    await typed.getByPlaceholder(/Paste the link/).fill(extractLines(text).join("\n"));
+    await typed
+      .getByPlaceholder(/Paste the link/)
+      .fill(extractLines(await pdfRawText(pdf)).join("\n"));
     await typed.getByRole("button", { name: "Add", exact: true }).click();
     await typed.locator(".notice-ok").first().waitFor();
     await typed

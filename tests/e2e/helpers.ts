@@ -106,6 +106,11 @@ export async function pdfText(path: string): Promise<string> {
   return run(["pdftotext", "-layout", path, "-"]);
 }
 
+/** Text of a PDF in drawing order, one printed line per row (layout mode pads columns unpredictably). */
+export async function pdfRawText(path: string): Promise<string> {
+  return run(["pdftotext", "-raw", path, "-"]);
+}
+
 /** Rasterizes every page of a PDF to PNG at 200 dpi (what a camera or scanner would see). */
 export async function pdfToPngs(path: string, dir: string): Promise<string[]> {
   const prefix = join(dir, `page-${Math.random().toString(36).slice(2, 8)}`);
@@ -152,10 +157,14 @@ export function localLink(link: string): string {
   return `${APP_URL}#${link.slice(SITE.length + 1)}`;
 }
 
-/** The numbered ciphertext lines ("01  ABCD ... XY") found in text copied from a PDF. */
+/**
+ * The numbered ciphertext lines ("01  ABCD ... XY"; pdftotext collapses the double spaces, SVG text keeps them) in raw PDF text, in line order. Pass the
+ * output of pdfRawText, where each printed line is its own row.
+ */
 export function extractLines(text: string): string[] {
   return text
     .split("\n")
     .map((line) => line.trim())
-    .filter((line) => /^\d{2}\s+([0-9A-Z]{1,4}\s+){1,6}[0-9A-Z]{2}$/.test(line));
+    .filter((line) => /^\d{2} +([0-9A-Z]{1,4} +){1,6}[0-9A-Z]{2}$/.test(line))
+    .sort((a, b) => Number(a.slice(0, 2)) - Number(b.slice(0, 2)));
 }

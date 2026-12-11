@@ -24,7 +24,7 @@ paper survives it even if the printer keeps a copy or a burglar finds the drawer
   lines. The sheet prints the full format spec, and `tools/reference-decrypt.py` is an independent
   decryptor, so it still opens even if this website is gone.
 - **Passphrase handling is your call**: keep it separately, handwrite it on the sheet (simplest,
-  weakest), or split it into Shamir shares (any *k* of *n*) printed as separate cards.
+  weakest), or split it into Shamir shares (any _k_ of _n_) printed as separate cards.
 - **Physical dice supported**: type your own rolls instead of trusting the computer's randomness.
 
 ## Verifying it does not phone home
@@ -40,6 +40,7 @@ A web page cannot prove its own honesty, so the checks are layered, each indepen
    allowed out (`mise run test:e2e`).
 4. **Reproducible builds**: `mise run repro` builds twice and requires identical bytes. Releases
    publish `SHA256SUMS` and a GitHub build attestation, so you can rebuild a tag and compare:
+
    ```
    curl -fsSLO https://crypt.owg.me/crypt.html
    shasum -a 256 crypt.html
@@ -58,20 +59,20 @@ mise run dev        # rebuild on change, serve dist/ on :5173 (run in its own te
 mise run check      # the gate: typecheck, lint, unit tests, audit, repro, browser tests
 ```
 
-| Task | What it does |
-|---|---|
-| `setup` | `bun install` |
-| `build` | build `dist/` (`crypt.html`, `index.html`, `SHA256SUMS`, `_headers`) |
-| `dev` | rebuild on change and serve `dist/` on `$PORT` (default 5173) |
-| `test` | unit tests: crypto, formats, Shamir, QR decode round trips, PDF structure, Python cross-check |
-| `test:e2e` | Playwright against the built file: encrypt, PDF, scan, restore, shares, dice, no-network |
-| `typecheck`, `lint`, `fmt` | `tsc`, `biome check`, `biome check --write` |
-| `audit` | static no-network audit of source and built file |
-| `repro` | build twice, require byte-identical output |
-| `check` | all of the above |
-| `deploy` | deploy `dist/` to Cloudflare (clean tree only) |
-| `release` | interactive: bump the version, tag, push (CI builds, attests, deploys) |
-| `dev:reset` | remove `dist/`, `.wrangler/`, `test-results/` |
+| Task                       | What it does                                                                                  |
+| -------------------------- | --------------------------------------------------------------------------------------------- |
+| `setup`                    | `bun install`                                                                                 |
+| `build`                    | build `dist/` (`crypt.html`, `index.html`, `SHA256SUMS`, `_headers`)                          |
+| `dev`                      | rebuild on change and serve `dist/` on `$PORT` (default 5173)                                 |
+| `test`                     | unit tests: crypto, formats, Shamir, QR decode round trips, PDF structure, Python cross-check |
+| `test:e2e`                 | Playwright against the built file: encrypt, PDF, scan, restore, shares, dice, no-network      |
+| `typecheck`, `lint`, `fmt` | `tsc`, `biome check`, `biome check --write`                                                   |
+| `audit`                    | static no-network audit of source and built file                                              |
+| `repro`                    | build twice, require byte-identical output                                                    |
+| `check`                    | all of the above                                                                              |
+| `deploy`                   | deploy `dist/` to Cloudflare (clean tree only)                                                |
+| `release`                  | interactive: bump the version, tag, push (CI builds, attests, deploys)                        |
+| `dev:reset`                | remove `dist/`, `.wrangler/`, `test-results/`                                                 |
 
 Browser tests use Playwright's Chromium (`CRYPT_CHROMIUM` overrides the path). They also need
 `pdftoppm` and `pdftotext` (poppler) to turn the PDF back into pixels and text.
