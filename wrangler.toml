@@ -6,8 +6,9 @@ compatibility_date = "2026-12-01"
 
 [assets]
 directory = "./dist"
-# Serve paths literally: /crypt.html must stay /crypt.html, not redirect to /crypt.
-html_handling = "none"
+# "none" would stop / from serving index.html. With the default, / is the app and /crypt.html
+# redirects to /crypt (same bytes), which `curl -L` and browsers follow.
+html_handling = "auto-trailing-slash"
 not_found_handling = "none"
 
 [[routes]]
