@@ -1,5 +1,5 @@
 /*!
- * crypt (c) 2026 Jeff Clement, MIT License. Source: https://github.com/jclement/crypt
+ * Glasshouse (c) 2026 Jeff Clement, MIT License. Source: https://github.com/jclement/glasshouse
  *
  * Bundled third-party code (full licence texts in the repository under licenses/):
  *   @noble/hashes and @noble/ciphers, MIT, (c) 2022 Paul Miller; (c) 2016 Thomas Pornin

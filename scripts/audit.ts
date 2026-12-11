@@ -79,7 +79,7 @@ try {
  */
 const ALLOWED_URLS = new Map<string, string>([
   ["https://crypt.owg.me/", "the site: QR links and instructions point here"],
-  ["https://github.com/jclement/crypt", "the source repository, shown to the user"],
+  ["https://github.com/jclement/glasshouse", "the source repository, shown to the user"],
   ["http://www.w3.org/2000/svg", "SVG XML namespace identifier (never fetched)"],
   ["http://www.w3.org/XML/1998/namespace", "XML namespace identifier (never fetched)"],
   ["https://probe.invalid/", "unroutable host used to prove the CSP blocks requests"],

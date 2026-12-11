@@ -9,4 +9,4 @@ export const SITE_URL: string =
   typeof __CRYPT_SITE__ === "string" ? __CRYPT_SITE__ : "https://crypt.owg.me/";
 
 export const REPO_URL: string =
-  typeof __CRYPT_REPO__ === "string" ? __CRYPT_REPO__ : "https://github.com/jclement/crypt";
+  typeof __CRYPT_REPO__ === "string" ? __CRYPT_REPO__ : "https://github.com/jclement/glasshouse";

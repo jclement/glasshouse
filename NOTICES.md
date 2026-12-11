@@ -1,6 +1,6 @@
 # Third-party notices
 
-crypt bundles the following, all inlined into `crypt.html`. Full license texts are in `licenses/`.
+Glasshouse bundles the following, all inlined into `crypt.html`. Full license texts are in `licenses/`.
 
 | Component                                                                                      | Use                                           | License      | Copyright                                                               |
 | ---------------------------------------------------------------------------------------------- | --------------------------------------------- | ------------ | ----------------------------------------------------------------------- |
@@ -10,4 +10,4 @@ crypt bundles the following, all inlined into `crypt.html`. Full license texts a
 | [QR Code generator library](https://www.nayuki.io/page/qr-code-generator-library) (TypeScript) | encoding QR codes                             | MIT          | (c) Project Nayuki; full notice at the top of `src/vendor/qrcodegen.ts` |
 | [EFF large wordlist](https://www.eff.org/deeplinks/2016/07/new-wordlists-random-passphrases)   | Diceware words                                | CC BY 3.0 US | (c) Electronic Frontier Foundation                                      |
 
-crypt itself is MIT, (c) 2026 Jeff Clement (`LICENSE`).
+Glasshouse itself is MIT, (c) 2026 Jeff Clement (`LICENSE`).

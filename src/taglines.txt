@@ -218,3 +218,9 @@ Gibberish with a purpose.
 Looks random. Is random. Is not random.
 Unreadable by design, recoverable by intent.
 Your secret, in a form only you can read. Eventually.
+People in glass houses should verify their builds.
+Glass house, no stones, no phoning home.
+Transparent on purpose. Opaque where it counts.
+Look through the walls. Read the source.
+Every wall is glass except the ciphertext.
+Throw stones at the code. It's all there to read.

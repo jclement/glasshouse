@@ -76,7 +76,7 @@ function start(): void {
     h(
       "header",
       { class: "topbar no-print" },
-      h("span", { class: "brand" }, "crypt"),
+      h("span", { class: "brand" }, "glasshouse"),
       h("span", { class: "brand-sub" }, "break-glass sheets"),
       tabs,
       networkPill,

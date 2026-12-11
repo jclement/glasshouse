@@ -1,11 +1,11 @@
 {
-  "name": "crypt",
+  "name": "glasshouse",
   "version": "0.1.0",
   "private": true,
   "description": "Encrypt a secret into a printable break-glass sheet: one self-contained HTML file, no network.",
   "type": "module",
   "license": "MIT",
-  "repository": "github:jclement/crypt",
+  "repository": "github:jclement/glasshouse",
   "scripts": {},
   "devDependencies": {
     "@biomejs/biome": "2.6.10",

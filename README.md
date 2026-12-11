@@ -1,4 +1,4 @@
-# crypt
+# Glasshouse
 
 Turn a small secret into a printable **break-glass sheet**: a QR code plus typeable text that only
 a random Diceware passphrase can open. Static, offline, and verifiable: the whole app is **one
@@ -44,7 +44,7 @@ A web page cannot prove its own honesty, so the checks are layered, each indepen
    ```
    curl -fsSLO https://crypt.owg.me/crypt.html
    shasum -a 256 crypt.html
-   gh attestation verify crypt.html --repo jclement/crypt
+   gh attestation verify crypt.html --repo jclement/glasshouse
    ```
 5. **Keep your own copy.** Download `crypt.html` once, verify it, store it with the sheet. It runs
    from disk with no network, ever.

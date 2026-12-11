@@ -115,14 +115,15 @@ function footer(page: PageBuilder, number: number, count: number): void {
     page.height - 16,
     6.5,
     "sans",
-    `crypt v${VERSION} (${commit})  ·  ${REPO_URL}  ·  page ${number} of ${count}`,
+    `Glasshouse v${VERSION} (${commit})  ·  ${REPO_URL}  ·  page ${number} of ${count}`,
     MUTED,
   );
 }
 
 function header(page: PageBuilder, subtitle: string, right: string): void {
-  page.text(MARGIN, 62, 20, "bold", "CRYPT");
-  page.text(MARGIN + 82, 62, 10, "bold", subtitle, MUTED);
+  const brand = "GLASSHOUSE";
+  page.text(MARGIN, 62, 20, "bold", brand);
+  page.text(MARGIN + textWidth("bold", 20, brand) + 14, 62, 10, "bold", subtitle, MUTED);
   page.rightText(page.width - MARGIN, 62, 8, "mono", right, MUTED);
   page.line(MARGIN, 72, page.width - MARGIN, 72, 1);
 }

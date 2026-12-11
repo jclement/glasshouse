@@ -80,7 +80,7 @@ export async function build(options: BuildOptions = {}): Promise<BuildResult> {
   const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { version: string };
   const commit = await currentCommit(options.requireClean ?? false);
   const site = process.env.CRYPT_SITE ?? "https://crypt.owg.me/";
-  const repo = "https://github.com/jclement/crypt";
+  const repo = "https://github.com/jclement/glasshouse";
 
   const bundle = await esbuild.build({
     entryPoints: [join(ROOT, "src/main.ts")],

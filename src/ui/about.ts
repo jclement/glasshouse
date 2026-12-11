@@ -13,10 +13,10 @@ curl -fsSLO ${SITE_URL}SHA256SUMS
 shasum -a 256 crypt.html          # must match the line in SHA256SUMS
 
 # 2. Check that GitHub's build attested to exactly this file (needs the gh CLI)
-gh attestation verify crypt.html --repo jclement/crypt
+gh attestation verify crypt.html --repo jclement/glasshouse
 
 # 3. Or rebuild it yourself from source and compare (needs mise)
-git clone ${REPO_URL}.git && cd crypt
+git clone ${REPO_URL}.git && cd glasshouse
 git checkout v${VERSION}
 mise run setup && mise run build
 shasum -a 256 dist/crypt.html     # same hash: the site is the source
