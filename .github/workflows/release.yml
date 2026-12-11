@@ -21,7 +21,7 @@ jobs:
       - run: mise run build
         env:
           CRYPT_REQUIRE_CLEAN: "1"
-      - uses: actions/attest-build-provenance@v2
+      - uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             dist/crypt.html
