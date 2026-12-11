@@ -6,7 +6,7 @@
 // vector rectangles, so it prints razor sharp at any scale, and the file has no timestamps so the
 // same input always gives the same bytes.
 
-import { type Font, type Op, type Page, qrRuns } from "./draw.ts";
+import { type Font, type Op, type Page, qrRuns, toLatin1 } from "./draw.ts";
 import { QUIET_ZONE_MODULES } from "./qr.ts";
 
 const FONT_NAMES: Record<Font, { resource: string; base: string }> = {
@@ -81,7 +81,7 @@ export function renderPdf(pages: Page[], title: string): Uint8Array {
     );
     add(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
   });
-  const infoId = add(`<< /Title ${pdfString(title)} /Producer (crypt) >>`);
+  const infoId = add(`<< /Title ${pdfString(toLatin1(title).text)} /Producer (Glasshouse) >>`);
 
   // Every character is ASCII or a Latin-1 octal escape, so string length equals byte length.
   let out = "%PDF-1.4\n";

@@ -32,7 +32,7 @@ export function mountAbout(root: HTMLElement, probe: Promise<NetworkProbe>): voi
       notice(
         result.blocked ? "ok" : "error",
         result.blocked
-          ? "The browser is blocking all network access from this page. Nothing you type can leave it."
+          ? "The browser is refusing every request this page tries to make for data, images, scripts and connections. A page can still navigate away to another address, which the browser cannot block; the source audit and the open code are what check that."
           : "This copy is NOT sandboxed by its security policy. Do not enter real secrets; get the file from the repository instead.",
       ),
       h("ul", { class: "plain" }, ...result.details.map((line) => h("li", {}, line))),
@@ -91,7 +91,7 @@ export function mountAbout(root: HTMLElement, probe: Promise<NetworkProbe>): voi
         h(
           "p",
           { class: "hint" },
-          "This page carries a security policy that forbids every network request. These checks try to break it and report what the browser did.",
+          "This page carries a security policy that forbids network requests. These checks try to break it and report what the browser did.",
         ),
         probeBox,
         h("h3", {}, "Self-tests"),
@@ -112,7 +112,11 @@ export function mountAbout(root: HTMLElement, probe: Promise<NetworkProbe>): voi
         h(
           "ul",
           {},
-          h("li", {}, "A compromised computer or browser (malware sees what you type)."),
+          h(
+            "li",
+            {},
+            "A compromised computer or browser, or a browser extension: extensions can read this page and what you type. For real secrets use a clean profile or private window with extensions off, or a saved local copy of crypt.html opened that way.",
+          ),
           h("li", {}, "Anyone who holds both the sheet and the passphrase."),
           h("li", {}, "Loss of the passphrase: there is no recovery. That is the design."),
           h("li", {}, "Bugs: this has not had an independent security audit."),

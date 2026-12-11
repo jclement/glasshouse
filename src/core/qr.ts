@@ -42,11 +42,23 @@ export function payloadUrl(code: string, site: string = SITE_URL): string {
   return `${site}#${code}`;
 }
 
-/** Builds the QR matrix for a base32 payload, or throws RangeError if it cannot fit. */
-export function buildQr(code: string, ecc: EccLevel, site: string = SITE_URL): QrMatrix {
+/**
+ * Builds the QR matrix for a base32 payload, or throws RangeError if it cannot fit.
+ *
+ * With `asLink` (a sheet) the code is the link `site#code`, so a phone camera opens the decryptor.
+ * Without it (a passphrase share) the code is the bare base32 text: a camera app only shows text
+ * and opens nothing, so a share never lands in a browser's address bar or synced history. Shares
+ * are read with the decryptor's own Scan button.
+ */
+export function buildQr(
+  code: string,
+  ecc: EccLevel,
+  asLink = true,
+  site: string = SITE_URL,
+): QrMatrix {
   const prefix = new TextEncoder().encode(`${site}#`);
   const segments = [
-    qrcodegen.QrSegment.makeBytes(Array.from(prefix)),
+    ...(asLink ? [qrcodegen.QrSegment.makeBytes(Array.from(prefix))] : []),
     ...(code === "" ? [] : [qrcodegen.QrSegment.makeAlphanumeric(code)]),
   ];
   const qr = qrcodegen.QrCode.encodeSegments(segments, ECC[ecc], 1, 40, -1, false);

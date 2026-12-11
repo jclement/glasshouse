@@ -5,6 +5,12 @@
 // about it (information-theoretically), which is the point of using Shamir rather than just
 // cutting the words into groups.
 //
+// "Nothing" has to include everything on the card. So a share carries no hash of the passphrase and
+// no length that depends on it: the passphrase is first packed into a fixed 128-byte container
+// (length, words, zero padding, and an integrity check INSIDE the container), and it is the
+// container that is split. A wrong or mistyped share is still detected, but only once k shares have
+// been combined and the check inside the container fails.
+//
 // Field: GF(2^8) with the AES polynomial 0x11b, using log/exp tables built from generator 3.
 // Each byte of the secret is the constant term of its own random degree k-1 polynomial.
 
@@ -12,7 +18,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { randomBytes } from "@noble/hashes/utils.js";
 
 export const SHARE_VERSION = 0x81;
-const HEADER_BYTES = 1 + 1 + 1 + 1 + 4 + 4;
+const HEADER_BYTES = 1 + 1 + 1 + 1 + 4;
 export const MAX_SHARES = 10;
 
 const EXP = new Uint8Array(512);
@@ -42,6 +48,10 @@ function divide(a: number, b: number): number {
   return EXP[(LOG[a] ?? 0) + 255 - (LOG[b] ?? 0)] ?? 0;
 }
 
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((value, i) => value === b[i]);
+}
+
 /** One decoded share. */
 export interface Share {
   /** Shares needed to rebuild the secret. */
@@ -52,16 +62,55 @@ export interface Share {
   index: number;
   /** Identifies the set (and the sheet it belongs to) so strangers' shares are not mixed. */
   setId: Uint8Array;
-  /** Short hash of the secret, to tell "wrong shares" from "wrong passphrase". */
-  check: Uint8Array;
   /** The y values, one per secret byte. */
   data: Uint8Array;
 }
 
 export class ShareError extends Error {}
 
-function secretCheck(secret: Uint8Array): Uint8Array {
-  return sha256(secret).slice(0, 4);
+// ---- the fixed-size container that is actually split ----
+
+/** Bytes of the packed container: length, passphrase, zero padding, 4-byte check. */
+export const PACKED_BYTES = 128;
+const CHECK_BYTES = 4;
+/** The longest passphrase that fits: 128 minus the length byte and the check. */
+export const MAX_PACKED_PASSPHRASE_BYTES = PACKED_BYTES - 1 - CHECK_BYTES;
+
+/**
+ * Packs a normalized passphrase into the fixed container that gets split: `len | passphrase |
+ * zeros | check`, where check is the first four bytes of the SHA-256 of everything before it.
+ */
+export function packPassphrase(passphrase: string): Uint8Array {
+  const bytes = new TextEncoder().encode(passphrase);
+  if (bytes.length === 0 || bytes.length > MAX_PACKED_PASSPHRASE_BYTES) {
+    throw new ShareError("That passphrase is too long to split into shares.");
+  }
+  const packed = new Uint8Array(PACKED_BYTES);
+  packed[0] = bytes.length;
+  packed.set(bytes, 1);
+  packed.set(
+    sha256(packed.subarray(0, PACKED_BYTES - CHECK_BYTES)).subarray(0, CHECK_BYTES),
+    PACKED_BYTES - CHECK_BYTES,
+  );
+  return packed;
+}
+
+/** Reverses packPassphrase, verifying the check, so a wrong or mistyped share is reported. */
+export function unpackPassphrase(packed: Uint8Array): string {
+  const body = packed.subarray(0, PACKED_BYTES - CHECK_BYTES);
+  const expected = sha256(body).subarray(0, CHECK_BYTES);
+  const length = packed[0] ?? 0;
+  if (
+    packed.length !== PACKED_BYTES ||
+    !sameBytes(expected, packed.subarray(PACKED_BYTES - CHECK_BYTES)) ||
+    length === 0 ||
+    length > MAX_PACKED_PASSPHRASE_BYTES
+  ) {
+    throw new ShareError(
+      "These shares do not combine: one of them has a typo or is from another set.",
+    );
+  }
+  return new TextDecoder().decode(packed.subarray(1, 1 + length));
 }
 
 /** Evaluates a polynomial (constant term first) at x, by Horner's rule. */
@@ -93,13 +142,11 @@ export function splitSecret(
   if (secret.length === 0) throw new ShareError("Nothing to split.");
   if (setId.length !== 4) throw new ShareError("The set id must be four bytes.");
 
-  const check = secretCheck(secret);
   const outputs: Uint8Array[] = [];
   for (let index = 1; index <= total; index++) {
     const out = new Uint8Array(HEADER_BYTES + secret.length);
     out.set([SHARE_VERSION, threshold, total, index]);
     out.set(setId, 4);
-    out.set(check, 8);
     outputs.push(out);
   }
   for (let position = 0; position < secret.length; position++) {
@@ -127,16 +174,14 @@ export function parseShare(bytes: Uint8Array): Share {
     total,
     index,
     setId: bytes.slice(4, 8),
-    check: bytes.slice(8, 12),
     data: bytes.slice(HEADER_BYTES),
   };
 }
 
-function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
-  return a.length === b.length && a.every((value, i) => value === b[i]);
-}
-
-/** Rebuilds the secret from at least `threshold` shares of one set. */
+/**
+ * Rebuilds the split bytes from at least `threshold` shares of one set. The result is the packed
+ * container; run it through unpackPassphrase to verify it and read the passphrase.
+ */
 export function combineShares(shares: Share[]): Uint8Array {
   const first = shares[0];
   if (!first) throw new ShareError("No shares given.");
@@ -166,11 +211,6 @@ export function combineShares(shares: Share[]): Uint8Array {
       sum ^= multiply(share.data[position] ?? 0, basis);
     }
     secret[position] = sum;
-  }
-  if (!sameBytes(secretCheck(secret), first.check)) {
-    throw new ShareError(
-      "These shares do not combine: one of them has a typo or is from another set.",
-    );
   }
   return secret;
 }

@@ -62,10 +62,13 @@ export function printOnly(selected: Element[], all: Element[], paper: Paper): vo
     `@page { size: ${paper === "a4" ? "A4" : "letter"}; margin: 0 }`,
     sheet.cssRules.length,
   );
-  for (const element of all) element.classList.toggle("print-skip", !selected.includes(element));
+  for (const element of all) {
+    element.classList.toggle("print-skip", !selected.includes(element));
+    element.classList.toggle("print-selected", selected.includes(element));
+  }
   const cleanup = () => {
     window.removeEventListener("afterprint", cleanup);
-    for (const element of all) element.classList.remove("print-skip");
+    for (const element of all) element.classList.remove("print-skip", "print-selected");
     if (sheet && rule !== undefined) sheet.deleteRule(rule);
   };
   window.addEventListener("afterprint", cleanup);

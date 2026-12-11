@@ -91,14 +91,19 @@ function start(): void {
     ),
   );
 
-  // A scanned QR code opens this page with the payload in the URL fragment.
-  const fragment = location.hash.slice(1);
-  if (fragment.length > 0) {
+  // A scanned QR code opens this page with the payload in the URL fragment. Use it once, then take
+  // it out of the address bar so it is not left in the tab's URL (history may already hold the
+  // first visit; shares are therefore printed as plain text, not links).
+  const consumeFragment = () => {
+    const fragment = location.hash.slice(1);
+    if (fragment.length === 0) return false;
+    history.replaceState(null, "", `${location.pathname}${location.search}`);
     select("decrypt");
     decryptTab.add(fragment);
-  } else {
-    select("encrypt");
-  }
+    return true;
+  };
+  window.addEventListener("hashchange", consumeFragment);
+  if (!consumeFragment()) select("encrypt");
 }
 
 start();

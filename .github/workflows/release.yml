@@ -1,19 +1,25 @@
 # A pushed v* tag is the release: rebuild from the tag, prove the build reproduces, attest it,
-# publish the file with its hashes, and deploy exactly those bytes.
+# publish the file with its hashes, and deploy exactly those bytes. Three jobs, so the one that
+# holds the Cloudflare credentials never runs tests or builds, and only ever sees the attested files.
 name: release
 on:
   push:
     tags: ["v*"]
-permissions:
-  contents: write
-  id-token: write
-  attestations: write
+permissions: {}
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: jdx/mise-action@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+      - name: The tag must equal the version in package.json
+        run: test "$GITHUB_REF_NAME" = "v$(node -p 'require("./package.json").version')"
       - run: sudo apt-get update && sudo apt-get install -y poppler-utils
       - run: bun install --frozen-lockfile
       - run: bunx playwright-core install --with-deps chromium
@@ -21,17 +27,54 @@ jobs:
       - run: mise run build
         env:
           CRYPT_REQUIRE_CLEAN: "1"
-      - uses: actions/attest-build-provenance@v2
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             dist/crypt.html
             dist/SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
       - name: Publish release files
-        run: gh release create "$GITHUB_REF_NAME" dist/crypt.html dist/SHA256SUMS --generate-notes --verify-tag
+        run: gh release create "$GITHUB_REF_NAME" dist/crypt.html dist/SHA256SUMS --repo "$GITHUB_REPOSITORY" --generate-notes --verify-tag
         env:
           GH_TOKEN: ${{ github.token }}
-      - name: Deploy to Cloudflare
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: Deploy the attested files to Cloudflare
         run: wrangler deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: The live site must serve exactly the built file
+        run: |
+          sleep 20
+          built=$(sha256sum dist/crypt.html | cut -d' ' -f1)
+          live=$(curl -fsSL https://crypt.owg.me/crypt.html | sha256sum | cut -d' ' -f1)
+          echo "built $built"
+          echo "live  $live"
+          test "$built" = "$live"

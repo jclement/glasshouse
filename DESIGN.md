@@ -40,12 +40,27 @@ memory; the key is zeroed after use.
 
 Payload bytes: `01 | 01 | log2N | r | p | salt[16] | nonce[24] | ciphertext | tag[16]`. Key is
 `scrypt(utf8(normalized passphrase), salt, N=2^log2N, r, p, 32)`. Cipher is XChaCha20-Poly1305 with
-the 45 header bytes as associated data. Default cost: N=2^17, r=8, p=1 (128 MiB). The printed sheet
-repeats this so the format survives the website.
+the 45 header bytes as associated data. Default cost: N=2^17, r=8, p=1 (128 MiB). On read the
+parameters are bounded (log2N 10-18, r 1-8, p 1), so a crafted link cannot demand gigabytes. The
+printed sheet repeats this so the format survives the website.
 
-Share bytes: `81 | k | n | x | setId[4] | check[4] | y...`, where `setId` is the first four bytes of
-the payload's SHA-256 (so shares can be matched to their sheet) and `check` is the first four
-bytes of the SHA-256 of the secret (so "wrong shares" is distinguishable from "wrong passphrase").
+The normalized passphrase is the words, lowercase, **as spelled in the EFF list**, joined by single
+spaces. Four list words contain a hyphen (`drop-down`, `felt-tip`, `t-shirt`, `yo-yo`) and stay
+whole; a hyphen between words is accepted as a separator when typing. The sheet prints this rule.
+
+Printed text: Crockford base32 in lines `NN/TT  groups  CC`, where NN is the line, TT the total, and
+CC the first 10 bits of SHA-256(`N/T:data`). Carrying the total means a lost trailing line is
+reported as "lines missing", not as a wrong passphrase.
+
+Share bytes: `81 | k | n | x | setId[4] | y[128]`, where `setId` is the first four bytes of the
+payload's SHA-256 (so shares can be matched to their sheet). What is split is a fixed 128-byte
+container: `len | passphrase | zero padding | check`, with `check` the first four bytes of the
+SHA-256 of the preceding 124 bytes. The check lives INSIDE the split secret, so a single share
+carries no hash of the passphrase and no length that depends on it (an earlier design stored a
+hash in the clear in each share, which let a share holder test guesses at SHA-256 speed, skipping
+scrypt). A mistyped share is still caught, once k shares are combined. The share format, field and
+container are printed on every share card, and `tools/reference-decrypt.py shares …` rebuilds a
+passphrase without the app.
 
 ## Key decisions
 
@@ -54,8 +69,11 @@ bytes of the SHA-256 of the secret (so "wrong shares" is distinguishable from "w
    two small `@noble` libraries, `jsqr`, and two vendored files.
 2. **CSP computed from the file.** `build.ts` hashes the exact inlined script and style and puts
    `connect-src 'none'`, `default-src 'none'` in a `<meta>` (works from `file://`) and in `_headers`.
-   The page then tries to break its own policy (selfcheck.ts) and shows the result. Only that file,
-   and the audit allowlist, may use `fetch` or `Image`.
+   The page then tries to break its own policy (selfcheck.ts), reads the policy text back, and shows
+   the result. CSP cannot stop navigation (`location.href = …?secret`), so the audit also forbids
+   navigation APIs and programmatic clicks outside the download helper. The audit is a tripwire
+   over our code and our dependencies, not a proof; the proof of "no requests" is the browser
+   enforcing the policy, which the end-to-end tests observe.
 3. **Not minified.** Someone verifying the shipped file should be able to read it.
 4. **scrypt, not Argon2.** Memory-hard, in `@noble/hashes`, in Python's standard library, so the
    reference decryptor needs nothing installed. Parameters travel in the header, bounded on read
@@ -66,17 +84,32 @@ bytes of the SHA-256 of the secret (so "wrong shares" is distinguishable from "w
    through the same printer memory the encryption is meant to make harmless. Handwriting it on the
    sheet is allowed, with a warning, because it is a legitimate trade for some uses.
 7. **Shamir over the passphrase, not the secret.** The sheet stays one artifact; shares are small
-   and the QR/text path is shared with the sheet.
+   and the text path is shared with the sheet. Share QR codes are the bare base32 text, not a
+   link: a phone camera app then shows text instead of opening a browser, so a share never lands
+   in the address bar or synced history. Shares are read with the decryptor's own Scan button.
+   Sheet QR codes are links (they hold only ciphertext), and the page removes the fragment from
+   the address bar once it has read it.
 8. **Base32 under the QR, mixed-mode QR.** The URL prefix is a byte segment, the payload an
    alphanumeric segment (5.5 bits/char), roughly a third smaller than all-bytes. `#` keeps the
    payload in the URL fragment, which browsers never send to servers.
 9. **Line checksums.** A typo is reported as "line 07", not as a generic decryption failure.
-10. **Retype-to-verify.** PDF and print stay locked until the person retypes the passphrase and a
-    real decryption succeeds, since a miscopied passphrase is the usual way these sheets fail.
+10. **Retype-to-verify is optional, never a gate.** Typing the words back runs a real decryption,
+    which catches a miscopied passphrase, but it only checks the copy you typed from the screen.
+    When the words will be handwritten onto the printed sheet the meaningful check is a restore
+    from the paper, so PDF and print are never locked behind it. "Start over" needs a second click
+    because the words are shown once.
 11. **Own PDF writer.** A few hundred lines for rectangles and standard fonts, deterministic and
     with a vector QR. The preview is the same display list as the PDF.
-12. **Deterministic build.** No timestamps; the commit id is the only variable, so the same commit
-    always gives the same bytes. `deploy` refuses a dirty tree.
+12. **Deterministic build.** No timestamps and no dependence on the working directory; the commit id
+    is the only variable, so the same commit gives the same bytes (`mise run repro` builds from two
+    directories). `deploy` refuses a dirty tree; releases tag `v<package.json version>`, which
+    `mise run release` writes and CI enforces, and CI compares the live site's hash to the build.
+13. **Shares are never bundled.** There is no "download all shares" file, and Ctrl/Cmd+P prints only
+    the sheet: a share card prints only from its own button. Printing and saving still put a share
+    through a printer or a Downloads folder, which the UI says.
+14. **Decrypting forgets.** Clear and the idle timer wipe the secret, the typed passphrase, the
+    shares and the loaded sheet. One key derivation runs at a time. Pasted input is size-capped
+    before it is split or hashed.
 
 ## Threat model
 
@@ -93,6 +126,11 @@ keeping a verified local copy removes the dependency altogether.
 ## Known limitations
 
 - Not independently audited.
+- **A browser extension can read the page.** The security policy governs the page's own requests,
+  not extensions, and an extension with page access can see what you type. For real secrets use a
+  clean browser profile or a private window with extensions off, or the saved local copy opened that
+  way. This is the most likely real-world leak, and nothing here can prevent it.
+- The clipboard is not cleared by Clear, and the OS or a clipboard manager may keep what you copied.
 - One QR only: about 1 KB of secret at a comfortable scan density, 2 KB at a dense one. Larger
   secrets are refused rather than split.
 - PDF text is Latin-1 (standard fonts); other characters in the label print as `?`, and the UI says so.

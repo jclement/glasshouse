@@ -57,6 +57,39 @@ describe("dice", () => {
   });
 });
 
+describe("hyphenated list words", () => {
+  const hyphenated = WORDLIST.filter((word) => word.includes("-"));
+
+  test("the list has exactly the four hyphenated words the printed spec names", () => {
+    expect(hyphenated).toEqual(["drop-down", "felt-tip", "t-shirt", "yo-yo"]);
+  });
+
+  test("every word on the list normalizes to itself and is known", () => {
+    for (const word of WORDLIST) {
+      expect(normalizePassphrase(word)).toBe(word);
+      expect(unknownWords(word)).toEqual([]);
+    }
+  });
+
+  test("a passphrase containing them keeps them whole, however it is separated", () => {
+    const expected = "able t-shirt acid yo-yo drop-down felt-tip acorn";
+    for (const input of [
+      "able t-shirt acid yo-yo drop-down felt-tip acorn",
+      "ABLE T-Shirt, acid  Yo-Yo drop-down felt-tip acorn",
+      "able-t-shirt-acid-yo-yo-drop-down-felt-tip-acorn",
+    ]) {
+      expect(normalizePassphrase(input)).toBe(expected);
+    }
+    expect(unknownWords(expected)).toEqual([]);
+  });
+
+  test("a generated passphrase never raises a false typo warning", () => {
+    for (let i = 0; i < 300; i++) {
+      expect(unknownWords(generateWords(8).join(" "))).toEqual([]);
+    }
+  });
+});
+
 describe("normalization", () => {
   test("any common separator and case give the same key text", () => {
     const canonical = "abacus abdomen zoom";

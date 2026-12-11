@@ -1,6 +1,6 @@
 // Proves, from inside the page, that the browser is refusing to let this page talk to the network.
 //
-// The page ships a Content-Security-Policy with `connect-src 'none'` and `img-src data: blob:`.
+// The page ships a Content-Security-Policy with `connect-src 'none'` and `img-src data:`.
 // This module deliberately TRIES to make requests and checks that the browser stops them. The
 // attempts never leave the machine: a CSP block happens before any connection is opened. If the
 // block does not happen (the policy is missing or was stripped), the UI says so loudly, because
@@ -44,7 +44,7 @@ export async function probeNetwork(): Promise<NetworkProbe> {
   }
   const fetchBlocked = (await fetchViolation) && fetchOutcome === "was refused";
   details.push(
-    `A fetch request to an outside host ${fetchOutcome}${fetchBlocked ? " (CSP connect-src)" : ""}`,
+    `A request to an outside host ${fetchOutcome}${fetchBlocked ? " (CSP connect-src)" : ""}`,
   );
 
   const imageViolation = waitForViolation("img-src", 1500);

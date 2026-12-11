@@ -81,10 +81,10 @@ function paintOp(op: Op): SVGElement {
 }
 
 /** Builds an SVG element showing one page on white "paper". */
-export function renderPageSvg(page: Page): SVGSVGElement {
+export function renderPageSvg(page: Page, extraClass = ""): SVGSVGElement {
   const root = svg("svg", {
     viewBox: `0 0 ${page.width} ${page.height}`,
-    class: "paper",
+    class: `paper ${extraClass}`.trim(),
     role: "img",
   });
   root.appendChild(

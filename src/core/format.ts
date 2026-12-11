@@ -44,7 +44,7 @@ export const DEFAULT_KDF: KdfParams = { logN: 17, r: 8, p: 1 };
 const MIN_LOG_N = 10;
 const MAX_LOG_N = 18;
 const MAX_R = 8;
-const MAX_P = 4;
+const MAX_P = 1;
 
 export type FailureKind = "format" | "params" | "auth";
 
@@ -67,6 +67,8 @@ export type Progress = (fraction: number) => void;
 /** Throws unless the scrypt settings are inside the range this tool will ever run. */
 export function assertSafeKdf(kdf: KdfParams): void {
   const sane =
+    Number.isInteger(kdf.r) &&
+    Number.isInteger(kdf.p) &&
     Number.isInteger(kdf.logN) &&
     kdf.logN >= MIN_LOG_N &&
     kdf.logN <= MAX_LOG_N &&
@@ -142,8 +144,12 @@ export async function encrypt(
   header.set(nonce, 5 + SALT_BYTES);
 
   const key = await deriveKey(passphrase, salt, kdf, options.onProgress);
-  const body = xchacha20poly1305(key, nonce, header).encrypt(new TextEncoder().encode(plaintext));
-  key.fill(0);
+  let body: Uint8Array;
+  try {
+    body = xchacha20poly1305(key, nonce, header).encrypt(new TextEncoder().encode(plaintext));
+  } finally {
+    key.fill(0);
+  }
 
   const payload = new Uint8Array(HEADER_BYTES + body.length);
   payload.set(header);

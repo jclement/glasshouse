@@ -34,8 +34,11 @@ A web page cannot prove its own honesty, so the checks are layered, each indepen
 1. **The browser enforces it.** The page carries `Content-Security-Policy: default-src 'none';
    connect-src 'none'; …` with hashes of the exact inlined script and style. The **Verify** tab
    tries to make requests and shows the browser refusing them, and the header pill says so.
-2. **A static audit** (`mise run audit`) fails the build if any network API appears outside that
-   probe, if the built file contains a URL that is not allowlisted, or if the CSP is loosened.
+2. **A static audit** (`mise run audit`) is a tripwire over our code and dependencies: it fails the
+   build if a network or navigation API appears outside the probe and the download helper, if the
+   built file contains a URL that is not allowlisted, or if the CSP is loosened. Its own tests
+   feed it hostile code and require it to fail. (CSP cannot stop a page navigating away with data
+   in the URL, so that is covered here and by the open source, not by the browser.)
 3. **Browser tests** open the built file, use it end to end, and assert nothing non-local was
    allowed out (`mise run test:e2e`).
 4. **Reproducible builds**: `mise run repro` builds twice and requires identical bytes. Releases
@@ -49,6 +52,10 @@ A web page cannot prove its own honesty, so the checks are layered, each indepen
 5. **Keep your own copy.** Download `crypt.html` once, verify it, store it with the sheet. It runs
    from disk with no network, ever.
 
+**Browser extensions can read the page.** The policy above governs the page, not your extensions;
+one with page access can see what you type. For real secrets use a clean profile or a private
+window with extensions disabled (and a saved local copy of `crypt.html`).
+
 See `DESIGN.md` for the format and the threat model, and what this does **not** protect against.
 
 ## Develop
@@ -61,7 +68,7 @@ mise run check      # the gate: typecheck, lint, unit tests, audit, repro, brows
 
 | Task                       | What it does                                                                                  |
 | -------------------------- | --------------------------------------------------------------------------------------------- |
-| `setup`                    | `bun install`                                                                                 |
+| `setup`                    | `bun install --frozen-lockfile`                                                               |
 | `build`                    | build `dist/` (`crypt.html`, `index.html`, `SHA256SUMS`, `_headers`)                          |
 | `dev`                      | rebuild on change and serve `dist/` on `$PORT` (default 5173)                                 |
 | `test`                     | unit tests: crypto, formats, Shamir, QR decode round trips, PDF structure, Python cross-check |

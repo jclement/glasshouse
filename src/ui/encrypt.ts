@@ -1,9 +1,10 @@
 // The Encrypt tab: secret in, printable sheet (and passphrase shares) out.
 //
-// Flow: form -> encrypt (progress) -> the passphrase is shown once and the page is previewed ->
-// the person retypes the passphrase, which runs a real decryption -> only then are the PDF and
-// print buttons enabled. The retype step exists because the worst failure of a break-glass
-// sheet is discovering at the moment of need that the passphrase was copied down wrong.
+// Flow: form -> encrypt (progress) -> the passphrase is shown once and the page is previewed, with
+// PDF and print available straight away. An optional "check my copy" step has the person retype
+// the passphrase, which runs a real decryption; it is optional because the worst failure of a
+// break-glass sheet is a passphrase copied down wrong, but when the words are handwritten onto the
+// printed sheet the screen-typed check says nothing about the paper copy.
 
 import jsQR from "jsqr";
 import { encodeBase32 } from "../core/base32.ts";
@@ -25,7 +26,13 @@ import {
   type QrMatrix,
   rasterize,
 } from "../core/qr.ts";
-import { combineShares, parseShare, splitSecret } from "../core/shamir.ts";
+import {
+  combineShares,
+  packPassphrase,
+  parseShare,
+  splitSecret,
+  unpackPassphrase,
+} from "../core/shamir.ts";
 import { layoutShare, layoutSheet, type PassphraseHandling } from "../core/sheet.ts";
 import {
   BITS_PER_WORD,
@@ -67,10 +74,20 @@ interface Result {
   sheetPages: ReturnType<typeof layoutSheet>["pages"];
   sharePages: ReturnType<typeof layoutShare>["page"][];
   confirmed: boolean;
+  /** The label held characters the PDF fonts cannot print; they appear as "?". */
+  lossyLabel: boolean;
 }
 
 function options(values: Array<[string, string]>, selected: string): HTMLOptionElement[] {
   return values.map(([value, text]) => h("option", { value, selected: value === selected }, text));
+}
+
+/** Today's date in the person's own timezone, as YYYY-MM-DD (toISOString would give UTC). */
+function localDate(): string {
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${now.getFullYear()}-${month}-${day}`;
 }
 
 /** QR text of a code decodes back to the same link: catches any encoder/printer-side surprise. */
@@ -294,6 +311,11 @@ export function mountEncrypt(root: HTMLElement): void {
       );
       return;
     }
+    const capacityCheck = estimateCapacity(settings.secret, settings.ecc);
+    if (capacityCheck.kind === "error") {
+      replace(formMessage, notice("error", capacityCheck.text));
+      return;
+    }
     button.disabled = true;
     const progress = progressBlock("Deriving the key (memory-hard, takes a few seconds)…");
     replace(formMessage, progress.root);
@@ -356,7 +378,7 @@ async function buildResult(
 
   const sheet = layoutSheet({
     label: settings.label,
-    created: new Date().toISOString().slice(0, 10),
+    created: localDate(),
     payload,
     ecc: settings.ecc,
     paper: settings.paper,
@@ -371,17 +393,22 @@ async function buildResult(
   const shareBytes: Uint8Array[] = [];
   const sharePages: Result["sharePages"] = [];
   if (handling.kind === "shares") {
-    const secretBytes = new TextEncoder().encode(normalizePassphrase(passphrase));
+    const normalized = normalizePassphrase(passphrase);
     shareBytes.push(
-      ...splitSecret(secretBytes, handling.threshold, handling.total, payloadId(payload)),
+      ...splitSecret(
+        packPassphrase(normalized),
+        handling.threshold,
+        handling.total,
+        payloadId(payload),
+      ),
     );
     // Prove the split before showing it: the first k and the last k shares must both rebuild it.
     for (const subset of [
       shareBytes.slice(0, handling.threshold),
       shareBytes.slice(-handling.threshold),
     ]) {
-      const rebuilt = combineShares(subset.map(parseShare));
-      if (new TextDecoder().decode(rebuilt) !== normalizePassphrase(passphrase)) {
+      const rebuilt = unpackPassphrase(combineShares(subset.map(parseShare)));
+      if (rebuilt !== normalized) {
         throw new Error(
           "The passphrase split failed its own check. Not safe to use; please report this.",
         );
@@ -398,7 +425,7 @@ async function buildResult(
         ecc: settings.ecc,
         paper: settings.paper,
       });
-      if (!qrDecodesTo(card.qr, payloadUrl(encodeBase32(share)))) {
+      if (!qrDecodesTo(card.qr, encodeBase32(share))) {
         throw new Error("A share's QR code did not scan back to its own data. Not safe to print.");
       }
       sharePages.push(card.page);
@@ -413,6 +440,7 @@ async function buildResult(
     sheetPages: sheet.pages,
     sharePages,
     confirmed: false,
+    lossyLabel: sheet.lossyLabel,
   };
 }
 
@@ -420,8 +448,8 @@ async function buildResult(
 
 function showResult(output: HTMLElement, result: Result, startOver: () => void): void {
   const { settings } = result;
-  const sheetSvgs = result.sheetPages.map(renderPageSvg);
-  const shareSvgs = result.sharePages.map(renderPageSvg);
+  const sheetSvgs = result.sheetPages.map((page) => renderPageSvg(page));
+  const shareSvgs = result.sharePages.map((page) => renderPageSvg(page, "share-card"));
   const allSvgs: Element[] = [...sheetSvgs, ...shareSvgs];
   const fp = fingerprint(result.payload);
 
@@ -436,7 +464,6 @@ function showResult(output: HTMLElement, result: Result, startOver: () => void):
       : settings.handling === "handwrite"
         ? "Write these words in the box at the bottom of the printed sheet, in order."
         : `The passphrase is split into ${settings.total} shares (any ${settings.threshold} restore it). Hand out the share cards; do not keep this screen or the words.`;
-  const unknown = unknownWords(result.passphrase);
 
   const confirmInput = h("input", {
     type: "text",
@@ -453,12 +480,7 @@ function showResult(output: HTMLElement, result: Result, startOver: () => void):
   const pdfOf = (pages: Result["sheetPages"], title: string) => renderPdf(pages, title);
 
   const renderDownloads = () => {
-    const enabled = result.confirmed;
-    const sheetButton = h(
-      "button",
-      { class: "primary", type: "button", disabled: !enabled },
-      "Download sheet PDF",
-    );
+    const sheetButton = h("button", { class: "primary", type: "button" }, "Download sheet PDF");
     sheetButton.addEventListener("click", () => {
       download(
         `crypt-sheet-${fp}.pdf`,
@@ -466,24 +488,9 @@ function showResult(output: HTMLElement, result: Result, startOver: () => void):
         "application/pdf",
       );
     });
-    const printButton = h("button", { type: "button", disabled: !enabled }, "Print sheet");
+    const printButton = h("button", { type: "button" }, "Print sheet");
     printButton.addEventListener("click", () => printOnly(sheetSvgs, allSvgs, settings.paper));
     const parts: Array<HTMLElement | string> = [sheetButton, printButton];
-    if (result.sharePages.length > 0) {
-      const all = h(
-        "button",
-        { type: "button", disabled: !enabled },
-        `Download all ${result.sharePages.length} share cards (PDF)`,
-      );
-      all.addEventListener("click", () => {
-        download(
-          `crypt-shares-${fp}.pdf`,
-          pdfOf(result.sharePages, `crypt shares ${fp}`),
-          "application/pdf",
-        );
-      });
-      parts.push(all);
-    }
     replace(downloads, ...parts);
   };
   renderDownloads();
@@ -515,10 +522,7 @@ function showResult(output: HTMLElement, result: Result, startOver: () => void):
       result.confirmed = true;
       replace(
         confirmMessage,
-        notice(
-          "ok",
-          "Verified: the sheet opens with the passphrase as you wrote it. PDF and print are unlocked.",
-        ),
+        notice("ok", "Verified: the sheet opens with the passphrase exactly as you typed it."),
       );
       renderDownloads();
     } catch (error) {
@@ -542,24 +546,10 @@ function showResult(output: HTMLElement, result: Result, startOver: () => void):
             ...result.sharePages.map((page, i) => {
               const print = h("button", { type: "button" }, `Print share ${i + 1}`);
               print.addEventListener("click", () => {
-                if (!result.confirmed) {
-                  replace(
-                    confirmMessage,
-                    notice("warn", "Verify your passphrase copy first (above)."),
-                  );
-                  return;
-                }
                 printOnly([shareSvgs[i] as Element], allSvgs, settings.paper);
               });
               const save = h("button", { type: "button" }, `Share ${i + 1} PDF`);
               save.addEventListener("click", () => {
-                if (!result.confirmed) {
-                  replace(
-                    confirmMessage,
-                    notice("warn", "Verify your passphrase copy first (above)."),
-                  );
-                  return;
-                }
                 download(
                   `crypt-share-${i + 1}of${settings.total}-${fp}.pdf`,
                   renderPdf([page], `crypt share ${i + 1}`),
@@ -571,7 +561,7 @@ function showResult(output: HTMLElement, result: Result, startOver: () => void):
           ),
           notice(
             "warn",
-            "Printing shares puts them through the printer's memory. Handwriting each share's text from the screen is safer for a high-value secret.",
+            "Printing or saving a share puts it in the printer's memory or a Downloads folder that may sync to the cloud. Keep each share's PDF apart from the sheet and from the other shares, and delete the files once printed. Handwriting a share's text from the screen is safer for a high-value secret.",
           ),
         )
       : null;
@@ -581,7 +571,20 @@ function showResult(output: HTMLElement, result: Result, startOver: () => void):
     { type: "button", class: "danger" },
     "Start over (clear everything)",
   );
-  startOverButton.addEventListener("click", startOver);
+  // The words are shown once, so discarding them takes a deliberate second click.
+  let armed = false;
+  startOverButton.addEventListener("click", () => {
+    if (!armed) {
+      armed = true;
+      startOverButton.textContent = "Click again to discard the passphrase and start over";
+      setTimeout(() => {
+        armed = false;
+        startOverButton.textContent = "Start over (clear everything)";
+      }, 5000);
+      return;
+    }
+    startOver();
+  });
 
   replace(
     output,
@@ -591,18 +594,30 @@ function showResult(output: HTMLElement, result: Result, startOver: () => void):
       h("h2", {}, "Your passphrase"),
       h("p", {}, guidance),
       wordGrid,
-      unknown.length > 0
-        ? notice("warn", `Not on the EFF list (dice typo?): ${unknown.join(", ")}`)
+      result.lossyLabel
+        ? notice(
+            "warn",
+            'The label has characters the PDF fonts cannot print; they appear as "?". Use plain Latin letters if that matters.',
+          )
         : null,
       h(
         "p",
         { class: "hint" },
-        `${result.words.length} words, about ${Math.round(result.words.length * BITS_PER_WORD)} bits. Sheet id ${fp}. This is the only time the words are shown.`,
+        `${result.words.length} words, about ${Math.round(result.words.length * BITS_PER_WORD)} bits. Sheet id ${fp}. The words are shown once and are gone when you leave this page.`,
       ),
-      h("h3", {}, "Check your copy"),
-      h("div", { class: "row" }, confirmInput, confirmButton),
-      confirmMessage,
       downloads,
+      h(
+        "details",
+        { class: "optional" },
+        h("summary", {}, "Check my copy (optional)"),
+        h(
+          "p",
+          { class: "hint" },
+          "Worth doing if you will keep the words somewhere other than this sheet: type them back from what you wrote. If you are handwriting them onto the printed sheet, skip this and test a restore from the paper later; that checks the real copy.",
+        ),
+        h("div", { class: "row" }, confirmInput, confirmButton),
+        confirmMessage,
+      ),
       shareButtons,
     ),
     h(

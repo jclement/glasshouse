@@ -12,7 +12,9 @@ import {
   encryptViaUi,
   extractLines,
   launch,
+  leaksPassphrase,
   localLink,
+  openCopyCheck,
   pdfRawText,
   pdfText,
   pdfToPngs,
@@ -89,8 +91,8 @@ describe("no network", () => {
     );
     await page.getByRole("tab", { name: "Verify" }).click();
     const verify = (await page.locator("#panel-verify").textContent()) ?? "";
-    expect(verify).toContain("The browser is blocking all network access");
-    expect(verify).toContain("fetch request to an outside host was refused");
+    expect(verify).toContain("The browser is refusing every request this page tries to make");
+    expect(verify).toContain("request to an outside host was refused");
     expect(verify).toContain("image load from an outside host was refused");
     expect(escapedRequests(traffic)).toEqual([]);
     // The probe really did try, and the browser said why it was stopped.
@@ -127,8 +129,9 @@ describe("a sheet on paper", () => {
     const { words, fingerprint } = await encryptViaUi(page, { secret, label: "Home safe" });
     expect(words.length).toBe(8);
 
-    // PDF and print are locked until the passphrase copy is verified.
-    expect(await page.getByRole("button", { name: "Download sheet PDF" }).isDisabled()).toBe(true);
+    // Downloading never waits on verification; checking the copy is optional.
+    expect(await page.getByRole("button", { name: "Download sheet PDF" }).isDisabled()).toBe(false);
+    await openCopyCheck(page);
     await page
       .getByPlaceholder("Type the words back, in order")
       .fill(`${words.slice(0, 7).join(" ")} abacus`);
@@ -143,7 +146,7 @@ describe("a sheet on paper", () => {
     expect(text).toContain("Home safe");
     expect(text).toContain(fingerprint);
     expect(text).toContain("FORMAT SPECIFICATION");
-    for (const word of words) expect(text.toLowerCase()).not.toContain(` ${word} `); // passphrase never printed
+    expect(leaksPassphrase(text, words)).toBe(false); // the passphrase is never printed
 
     // Scan the printed QR (from rasterized pixels) and open it on a fresh page, as a phone would.
     const [png] = await pdfToPngs(pdf, dir);
@@ -188,7 +191,7 @@ describe("a sheet on paper", () => {
     expect(lines.length).toBeGreaterThan(2);
     const damaged = [...lines];
     damaged[1] = (damaged[1] ?? "").replace(
-      /^(\d{2}\s+)(\w)/,
+      /^(\d{2}\/\d{2}\s+)(\w)/,
       (_m, a: string, c: string) => a + (c === "7" ? "8" : "7"),
     );
     await page.getByRole("tab", { name: "Decrypt" }).click();
@@ -198,6 +201,98 @@ describe("a sheet on paper", () => {
     expect(await page.getByRole("button", { name: "Decrypt", exact: true }).isDisabled()).toBe(
       true,
     );
+    await page.close();
+  }, 120_000);
+});
+
+describe("no gate on printing", () => {
+  test("handwrite mode: the PDF downloads at once, with the write-in box and no passphrase", async () => {
+    const { page } = await openApp();
+    const { words } = await encryptViaUi(page, { secret: "handwrite me", handling: "handwrite" });
+    expect(await page.getByRole("button", { name: "Download sheet PDF" }).isDisabled()).toBe(false);
+    const pdf = await saveDownload(page, "Download sheet PDF", dir);
+    const text = await pdfText(pdf);
+    expect(text).toContain("HANDWRITE IT HERE");
+    expect(leaksPassphrase(text, words)).toBe(false);
+    // Start over asks for a second click, since the words are shown only once.
+    await page.getByRole("button", { name: "Start over (clear everything)" }).click();
+    expect(await page.locator(".words li").count()).toBe(8);
+    await page.getByRole("button", { name: /Click again to discard/ }).click();
+    await page.getByText("Your sheet appears here").waitFor();
+    await page.close();
+  }, 120_000);
+});
+
+describe("things a careless print or click must not do", () => {
+  test("Ctrl+P prints the sheet only: never the share cards, never the passphrase words", async () => {
+    const { page } = await openApp();
+    await encryptViaUi(page, { secret: "print me", handling: "shares", threshold: 2, total: 3 });
+    await page.emulateMedia({ media: "print" });
+    expect(await page.locator("svg.paper:not(.share-card)").first().isVisible()).toBe(true);
+    for (const card of await page.locator("svg.share-card").all()) {
+      expect(await card.isVisible()).toBe(false);
+    }
+    expect(await page.locator("ol.words").isVisible()).toBe(false);
+    await page.close();
+  }, 120_000);
+
+  test("a secret too big for a scannable QR is refused before any key derivation", async () => {
+    const { page } = await openApp();
+    await page.getByLabel("Text to protect").fill("x".repeat(3000));
+    await page.getByRole("button", { name: "Encrypt", exact: true }).click();
+    await page
+      .getByText(/too (dense|large)/)
+      .first()
+      .waitFor({ timeout: 5000 });
+    expect(await page.locator(".words li").count()).toBe(0);
+    await page.close();
+  });
+
+  test("a label with characters the PDF cannot print says so", async () => {
+    const { page } = await openApp();
+    await encryptViaUi(page, { secret: "label test", label: "密码 vault" });
+    await page.getByText(/cannot print/).waitFor();
+    await page.close();
+  }, 120_000);
+
+  test("a link's fragment is taken out of the address bar once it has been read", async () => {
+    const { page } = await openApp();
+    const { words } = await encryptViaUi(page, { secret: "fragment test" });
+    const dir2 = tempDir();
+    const pdf = await saveDownload(page, "Download sheet PDF", dir2);
+    const link = (await decodeQrFromPng(
+      browser,
+      (
+        await pdfToPngs(pdf, dir2)
+      )[0] as string,
+    )) as string;
+    const { page: restored } = await openApp(localLink(link));
+    await restored.getByText("Sheet loaded.").waitFor();
+    expect(await restored.evaluate(() => location.hash)).toBe("");
+    // Decrypt, then Clear: the passphrase, the sheet and the secret are all forgotten.
+    expect(await decryptViaUi(restored, words)).toBe("fragment test");
+    await restored.getByRole("button", { name: "Clear", exact: true }).click();
+    expect(await restored.locator("pre.secret").count()).toBe(0);
+    expect(await restored.getByPlaceholder("The passphrase words").inputValue()).toBe("");
+    await restored.getByText("No sheet loaded yet.").waitFor();
+    expect(await restored.getByRole("button", { name: "Decrypt", exact: true }).isDisabled()).toBe(
+      true,
+    );
+    await Promise.all([page.close(), restored.close()]);
+  }, 180_000);
+});
+
+describe("hyphenated Diceware words", () => {
+  test("t-shirt and yo-yo are kept whole, raise no false typo warning, and restore", async () => {
+    const { page } = await openApp();
+    // 61534 = t-shirt, 66622 = yo-yo in the EFF large list.
+    const { words } = await encryptViaUi(page, {
+      secret: "hyphen secret",
+      dice: "61534 66622 11111 11112 11113 11114 11115 11116",
+    });
+    expect(words.slice(0, 2)).toEqual(["t-shirt", "yo-yo"]);
+    expect(await page.getByText(/Not on the EFF list/).count()).toBe(0);
+    await confirmPassphrase(page, words);
     await page.close();
   }, 120_000);
 });
@@ -248,12 +343,18 @@ describe("split passphrase", () => {
     await confirmPassphrase(page, words);
 
     const sheetPdf = await saveDownload(page, "Download sheet PDF", dir);
-    const sharesPdf = await saveDownload(page, "Download all 3 share cards (PDF)", dir);
-    const sharesText = await pdfText(sharesPdf);
-    expect(sharesText).toContain("SHARE 1 OF 3");
-    expect(sharesText).toContain("SHARE 3 OF 3");
-    expect(sharesText).toContain(`belongs to sheet ${fingerprint}`);
-    for (const word of words) expect(sharesText.toLowerCase()).not.toContain(` ${word} `);
+    // There is deliberately no "download all": each share is its own file.
+    expect(await page.getByRole("button", { name: /Download all/ }).count()).toBe(0);
+    const sharePdfs: string[] = [];
+    for (const n of [1, 2, 3]) sharePdfs.push(await saveDownload(page, `Share ${n} PDF`, dir));
+    for (const [n, pdf] of sharePdfs.entries()) {
+      const text = await pdfText(pdf);
+      expect(text).toContain(`SHARE ${n + 1} OF 3`);
+      expect(text).toContain(`belongs to sheet ${fingerprint}`);
+      expect(text).toContain("SHARE FORMAT");
+      expect(leaksPassphrase(text, words)).toBe(false);
+    }
+    expect(leaksPassphrase(await pdfText(sheetPdf), words)).toBe(false);
 
     const sheetLink = (await decodeQrFromPng(
       browser,
@@ -261,14 +362,17 @@ describe("split passphrase", () => {
         await pdfToPngs(sheetPdf, dir)
       )[0] as string,
     )) as string;
+    // A share's QR is bare text: a phone's camera app would show it, not open a browser.
     const shareLinks: string[] = [];
-    for (const png of await pdfToPngs(sharesPdf, dir)) {
-      shareLinks.push((await decodeQrFromPng(browser, png)) as string);
+    for (const pdf of sharePdfs) {
+      const [png] = await pdfToPngs(pdf, dir);
+      shareLinks.push((await decodeQrFromPng(browser, png as string)) as string);
     }
     expect(shareLinks.length).toBe(3);
     expect(new Set(shareLinks).size).toBe(3);
+    for (const code of shareLinks) expect(code).toMatch(/^[0-9A-Z]+$/);
 
-    // Open from the sheet's QR, add shares 3 and 1 by link.
+    // Open from the sheet's QR, add shares 3 and 1 by their scanned text.
     const { page: restore } = await openApp(localLink(sheetLink));
     await restore.getByPlaceholder(/Paste the link/).fill(shareLinks[2] as string);
     await restore.getByRole("button", { name: "Add", exact: true }).click();

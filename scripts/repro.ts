@@ -9,9 +9,11 @@ import { join, resolve } from "node:path";
 const ROOT = resolve(import.meta.dir, "..");
 const FILES = ["crypt.html", "index.html", "SHA256SUMS", "_headers"];
 
-async function buildInto(dir: string): Promise<void> {
-  const proc = Bun.spawn(["bun", "scripts/build.ts"], {
-    cwd: ROOT,
+// The second build runs from a different working directory on purpose: the output must not depend
+// on where the build was started.
+async function buildInto(dir: string, cwd: string): Promise<void> {
+  const proc = Bun.spawn(["bun", join(ROOT, "scripts/build.ts")], {
+    cwd,
     env: { ...process.env, CRYPT_OUT: dir },
     stdout: "ignore",
     stderr: "inherit",
@@ -22,8 +24,8 @@ async function buildInto(dir: string): Promise<void> {
 const a = mkdtempSync(join(tmpdir(), "crypt-repro-a-"));
 const b = mkdtempSync(join(tmpdir(), "crypt-repro-b-"));
 try {
-  await buildInto(a);
-  await buildInto(b);
+  await buildInto(a, ROOT);
+  await buildInto(b, tmpdir());
   let different = 0;
   for (const name of FILES) {
     const same = Buffer.compare(readFileSync(join(a, name)), readFileSync(join(b, name))) === 0;

@@ -73,8 +73,16 @@ export async function encryptViaUi(page: Page, options: EncryptOptions): Promise
   return { words, fingerprint: /Sheet id ([0-9A-F]{4}-[0-9A-F]{4})/.exec(hint)?.[1] ?? "" };
 }
 
+/** Expands the optional "check my copy" section (idempotent). */
+export async function openCopyCheck(page: Page): Promise<void> {
+  await page.locator("details.optional").evaluate((element) => {
+    (element as HTMLDetailsElement).open = true;
+  });
+}
+
 /** Types the passphrase into the confirmation box and waits for the verified message. */
 export async function confirmPassphrase(page: Page, words: string[]): Promise<void> {
+  await openCopyCheck(page);
   await page.getByPlaceholder("Type the words back, in order").fill(words.join(" "));
   await page.getByRole("button", { name: "Check my copy" }).click();
   await page.getByText("Verified: the sheet opens").waitFor({ timeout: 120_000 });
@@ -165,6 +173,16 @@ export function extractLines(text: string): string[] {
   return text
     .split("\n")
     .map((line) => line.trim())
-    .filter((line) => /^\d{2} +([0-9A-Z]{1,4} +){1,6}[0-9A-Z]{2}$/.test(line))
+    .filter((line) => /^\d{2}\/\d{2} +([0-9A-Z]{1,4} +){1,6}[0-9A-Z]{2}$/.test(line))
     .sort((a, b) => Number(a.slice(0, 2)) - Number(b.slice(0, 2)));
+}
+
+/**
+ * True if the text contains any two consecutive passphrase words, in order. Single words are not
+ * checked: ordinary words ("copy", "camera") also appear in the sheet's instructions, and a
+ * pair is what a leaked passphrase would actually look like.
+ */
+export function leaksPassphrase(text: string, words: string[]): boolean {
+  const flat = text.toLowerCase().replace(/\s+/g, " ");
+  return words.slice(1).some((word, i) => flat.includes(`${words[i]} ${word}`));
 }

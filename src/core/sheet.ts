@@ -25,7 +25,12 @@ const MUTED = 0.4;
 const FAINT = 0.65;
 const TEXT_ROW = 11.5;
 const COLUMN_GAP = 24;
-const BOTTOM_BLOCK = 172;
+// Height of everything below the ciphertext that is not the spec: the passphrase box, the gap and
+// the spec heading above it, and the footer margin. The spec rows are added on top of this.
+const BOTTOM_FIXED = 64 + 22 + 12 + 34;
+const SPEC_SIZE = 5.9;
+const SPEC_ROW = 8.2;
+const SPEC_INDENT = 9;
 
 export type PassphraseHandling =
   | { kind: "separate" }
@@ -162,12 +167,35 @@ function specLines(payload: Uint8Array): string[] {
   const { kdf } = parseHeader(payload);
   return [
     "FORMAT   crypt/1 payload = 01 | 01 (scrypt) | log2N | r | p | salt[16] | nonce[24] | ciphertext | tag[16]; the first 45 bytes are the header",
-    `KDF      scrypt N=${2 ** kdf.logN} (log2N=${kdf.logN}) r=${kdf.r} p=${kdf.p}, 32-byte key. Password = UTF-8 of the passphrase words, lowercase, joined by single spaces`,
+    `KDF      scrypt N=${2 ** kdf.logN} (log2N=${kdf.logN}) r=${kdf.r} p=${kdf.p}, 32-byte key. Password = UTF-8 of the passphrase: its words lowercase, spelled as in the EFF large list (four contain a hyphen: drop-down, felt-tip, t-shirt, yo-yo), joined by single spaces`,
     "CIPHER   XChaCha20-Poly1305 (RFC 8439 construction, 24-byte nonce); associated data = the 45 header bytes; plaintext = UTF-8 text",
     `CODE     Crockford base32 (0-9 A-Z without I L O U), 5 bits/char, no padding. QR = ${SITE_URL}#<code>. A typed I or L reads as 1, O as 0`,
-    'LINES    "NN  groups  CC" - NN is the line number; CC = first 10 bits of SHA-256("<N>:" + that line\'s data, N in decimal) as 2 base32 characters',
+    'LINES    "NN/TT  groups  CC": line NN of TT; CC = first 10 bits of SHA-256("<N>/<T>:" + the line\'s data, N and T in decimal, no leading zeros) as 2 base32 characters',
     `SOURCE   ${REPO_URL}  -  tools/reference-decrypt.py is a standalone Python decryptor written from this spec`,
   ];
+}
+
+/** The format of a passphrase share, printed on every share card and on a sheet that has shares. */
+function shareSpecLines(): string[] {
+  return [
+    "SHARE    81 | k | n | x | set[4] | y[128]: k needed, n made, x = 1..n this share's index, set = first 4 bytes of the sheet payload's SHA-256, y = one byte per secret byte",
+    "FIELD    GF(256) modulo x^8+x^4+x^3+x+1 (0x11b). Each secret byte is f(0) of a random degree k-1 polynomial f; y = f(x). Any k shares rebuild it by Lagrange interpolation at 0",
+    "SECRET   128 bytes: len | passphrase (UTF-8, words as in KDF above) | zero padding | check; check = first 4 bytes of SHA-256 of the preceding 124 bytes. The share code uses the CODE and LINES rules above, with no link prefix",
+  ];
+}
+
+/** Wraps spec rows to the page width, indenting continuation lines under the text. */
+function wrapSpec(rows: string[], width: number): string[] {
+  const bodyWidth = width - SPEC_INDENT * SPEC_SIZE * 0.6;
+  const wrapped: string[] = [];
+  for (const row of rows) {
+    const label = row.slice(0, SPEC_INDENT);
+    const body = row.slice(SPEC_INDENT);
+    wrapText("mono", SPEC_SIZE, bodyWidth, body).forEach((piece, i) => {
+      wrapped.push(`${i === 0 ? label : " ".repeat(SPEC_INDENT)}${piece}`);
+    });
+  }
+  return wrapped;
 }
 
 function drawPassphraseBox(page: PageBuilder, y: number, handling: PassphraseHandling): void {
@@ -242,7 +270,7 @@ function instructions(handling: PassphraseHandling): string {
 }
 
 const NO_SITE_TEXT =
-  "Open a saved copy of crypt.html (the entire app is that one file), choose Decrypt, and paste the link or type the lines below. Or run tools/reference-decrypt.py from the repository. The spec at the bottom is enough to write your own decryptor.";
+  "Prefer a saved copy of crypt.html (the entire app is that one file): open it, choose Decrypt, and paste the link or type the lines below. A website can change owners; a file you saved cannot. Or run tools/reference-decrypt.py from the repository. The spec at the bottom is enough to write your own decryptor.";
 
 /** Lays out the main sheet (and any continuation pages for very long ciphertext). */
 export function layoutSheet(model: SheetModel): SheetLayout {
@@ -280,12 +308,16 @@ export function layoutSheet(model: SheetModel): SheetLayout {
   first.text(side, y + 4, 9, "bold", "NO INTERNET, OR THE SITE IS GONE");
   first.paragraph(side, y + 18, sideWidth, 8.5, "sans", NO_SITE_TEXT);
 
+  const spec = wrapSpec(
+    [...specLines(model.payload), ...(model.handling.kind === "shares" ? shareSpecLines() : [])],
+    width - MARGIN * 2,
+  );
   const textTop = qrTop + qrSize + 14;
   first.text(MARGIN, textTop, 8, "bold", "CIPHERTEXT  (type this in if the QR code is damaged)");
-  const bottomTop = height - BOTTOM_BLOCK;
+  const bottomTop = height - BOTTOM_FIXED - spec.length * SPEC_ROW;
 
   const pages = [first];
-  const columnWidth = 37 * 9 * 0.6;
+  const columnWidth = 40 * 9 * 0.6;
   flowLines(
     lines,
     { page: first, top: textTop + 14, bottom: bottomTop - 8 },
@@ -299,12 +331,12 @@ export function layoutSheet(model: SheetModel): SheetLayout {
   );
 
   drawPassphraseBox(first, bottomTop, model.handling);
-  let specY = bottomTop + 86;
+  let specY = bottomTop + 64 + 22;
   first.text(MARGIN, specY, 7, "bold", "FORMAT SPECIFICATION");
   specY += 10;
-  for (const row of specLines(model.payload)) {
-    first.text(MARGIN, specY, 5.9, "mono", row, MUTED);
-    specY += 8.2;
+  for (const row of spec) {
+    first.text(MARGIN, specY, SPEC_SIZE, "mono", row, MUTED);
+    specY += SPEC_ROW;
   }
 
   for (const [i, page] of pages.entries()) footer(page, i + 1, pages.length);
@@ -315,7 +347,7 @@ export function layoutSheet(model: SheetModel): SheetLayout {
 export function layoutShare(model: ShareModel): { page: Page; qr: QrMatrix } {
   const { width, height } = PAPER_SIZES[model.paper];
   const code = encodeBase32(model.share);
-  const qr = buildQr(code, model.ecc);
+  const qr = buildQr(code, model.ecc, false);
   const page = new PageBuilder(width, height);
   header(page, "PASSPHRASE SHARE", "format crypt/1");
 
@@ -351,7 +383,7 @@ export function layoutShare(model: ShareModel): { page: Page; qr: QrMatrix } {
     sideWidth,
     8.5,
     "sans",
-    `Open the decryptor (crypt.owg.me, or your saved crypt.html), scan the sheet, then scan or type ${model.threshold} shares like this one.`,
+    `Open the decryptor (${new URL(SITE_URL).host}, or better your saved crypt.html), load the sheet, then use its Scan button on ${model.threshold} shares like this one, or type the lines. A phone's camera app will only show this QR code as text; that is deliberate, so a share never lands in browser history.`,
   );
   y += 8;
   page.text(side, y + 4, 9, "bold", "KEEP IT SEPARATE");
@@ -370,9 +402,16 @@ export function layoutShare(model: ShareModel): { page: Page; qr: QrMatrix } {
     page.text(MARGIN, textTop + 16 + i * TEXT_ROW, 9, "mono", row);
   });
 
-  const holderY = height - 90;
+  const specRows = wrapSpec(shareSpecLines(), width - MARGIN * 2);
+  let specY = height - 40 - specRows.length * SPEC_ROW;
+  const holderY = specY - 36;
   page.text(MARGIN, holderY, 8, "sans", "Held by:");
   page.line(MARGIN + 40, holderY + 1, width - MARGIN, holderY + 1, 0.5, FAINT);
+  page.text(MARGIN, specY - 12, 7, "bold", "SHARE FORMAT");
+  for (const row of specRows) {
+    page.text(MARGIN, specY, SPEC_SIZE, "mono", row, MUTED);
+    specY += SPEC_ROW;
+  }
   footer(page, 1, 1);
   return { page: page.page(), qr };
 }

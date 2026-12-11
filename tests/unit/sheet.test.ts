@@ -5,8 +5,9 @@ import { PAPER_SIZES } from "../../src/core/draw.ts";
 import { encrypt, fingerprint, payloadId } from "../../src/core/format.ts";
 import { renderPdf } from "../../src/core/pdf.ts";
 import { buildQr, densityOf, payloadUrl, rasterize } from "../../src/core/qr.ts";
-import { parseShare, splitSecret } from "../../src/core/shamir.ts";
+import { packPassphrase, parseShare, splitSecret } from "../../src/core/shamir.ts";
 import { layoutShare, layoutSheet } from "../../src/core/sheet.ts";
+import { qrcodegen } from "../../src/vendor/qrcodegen.ts";
 
 const FAST = { logN: 10, r: 8, p: 1 };
 const PASSPHRASE = "abacus abdomen zoom able acid acorn actor adapt";
@@ -28,13 +29,20 @@ describe("qr", () => {
     }
   });
 
-  test("the mixed-mode encoding is denser than all-bytes would be", async () => {
+  test("the mixed-mode encoding really is denser than encoding the whole link as bytes", async () => {
     const code = encodeBase32(await encrypt("m".repeat(400), PASSPHRASE, { kdf: FAST }));
     const mixed = buildQr(code, "M").version;
-    // All-byte mode costs 8 bits per char; alphanumeric 5.5. Version must be well under that bound.
-    const bytesOnly = Math.ceil(((code.length + 22) * 8) / 8);
-    expect(bytesOnly).toBeGreaterThan(code.length * 1.0);
-    expect(mixed).toBeLessThan(30);
+    const allBytes = qrcodegen.QrCode.encodeText(
+      payloadUrl(code),
+      qrcodegen.QrCode.Ecc.MEDIUM,
+    ).version;
+    expect(mixed).toBeLessThan(allBytes);
+  });
+
+  test("a share's QR is the bare code, not a link, and decodes to exactly that", () => {
+    const code = encodeBase32(crypto.getRandomValues(new Uint8Array(136)));
+    expect(decodeQr(buildQr(code, "M", false))).toBe(code);
+    expect(decodeQr(buildQr(code, "M", true))).toBe(payloadUrl(code));
   });
 
   test("oversize data is a clear RangeError, and density bands are sane", () => {
@@ -120,6 +128,59 @@ describe("sheet and pdf", () => {
     for (const row of lines) expect(printed).toContain(row);
   });
 
+  test("the share format is printed on every share card and on a sheet that has shares", async () => {
+    const payload = await encrypt("x", PASSPHRASE, { kdf: FAST });
+    const [bytes] = splitSecret(packPassphrase(PASSPHRASE), 2, 3, payloadId(payload));
+    const textOf = (ops: Array<{ kind: string; text?: string }>) =>
+      ops.flatMap((op) => (op.kind === "text" ? [op.text ?? ""] : [])).join("\n");
+    const card = textOf(
+      layoutShare({
+        label: "",
+        share: bytes as Uint8Array,
+        index: 1,
+        threshold: 2,
+        total: 3,
+        sheetFingerprint: fingerprint(payload),
+        ecc: "M",
+        paper: "letter",
+      }).page.ops,
+    );
+    for (const needle of ["SHARE FORMAT", "GF(256)", "0x11b", "Lagrange", "128 bytes"]) {
+      expect(card).toContain(needle);
+    }
+    const base = {
+      label: "",
+      created: "2026-12-11",
+      payload,
+      ecc: "M" as const,
+      paper: "letter" as const,
+    };
+    const withShares = textOf(
+      layoutSheet({ ...base, handling: { kind: "shares", threshold: 2, total: 3 } }).pages[0]
+        ?.ops ?? [],
+    );
+    const without = textOf(
+      layoutSheet({ ...base, handling: { kind: "separate" } }).pages[0]?.ops ?? [],
+    );
+    expect(withShares).toContain("GF(256)");
+    expect(without).not.toContain("GF(256)");
+  });
+
+  test("the printed spec states the hyphenated-word rule and the line format", async () => {
+    const payload = await encrypt("x", PASSPHRASE, { kdf: FAST });
+    const page = layoutSheet({
+      label: "",
+      created: "2026-12-11",
+      payload,
+      ecc: "M",
+      paper: "a4",
+      handling: { kind: "separate" },
+    }).pages[0];
+    const text = page?.ops.flatMap((op) => (op.kind === "text" ? [op.text] : [])).join("\n") ?? "";
+    expect(text).toContain("t-shirt");
+    expect(text).toContain("NN/TT");
+  });
+
   test("non-Latin-1 labels are flagged lossy", async () => {
     const payload = await encrypt("x", PASSPHRASE, { kdf: FAST });
     const base = {
@@ -133,9 +194,9 @@ describe("sheet and pdf", () => {
     expect(layoutSheet({ ...base, label: "密码" }).lossyLabel).toBe(true);
   });
 
-  test("a share card's QR decodes to the share's link", async () => {
+  test("a share card's QR decodes to the share's bare code (never a link)", async () => {
     const payload = await encrypt("x", PASSPHRASE, { kdf: FAST });
-    const [bytes] = splitSecret(new TextEncoder().encode(PASSPHRASE), 2, 3, payloadId(payload));
+    const [bytes] = splitSecret(packPassphrase(PASSPHRASE), 2, 3, payloadId(payload));
     const share = parseShare(bytes as Uint8Array);
     const { qr } = layoutShare({
       label: "",
@@ -147,6 +208,6 @@ describe("sheet and pdf", () => {
       ecc: "M",
       paper: "letter",
     });
-    expect(decodeQr(qr)).toBe(payloadUrl(encodeBase32(bytes as Uint8Array)));
+    expect(decodeQr(qr)).toBe(encodeBase32(bytes as Uint8Array));
   });
 });

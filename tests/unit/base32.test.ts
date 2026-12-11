@@ -30,6 +30,16 @@ describe("base32", () => {
     expect(() => decodeBase32("CSQPU")).toThrow(Base32Error);
     expect(() => decodeBase32("ZZ")).toThrow(Base32Error);
   });
+
+  test("rejects an extra trailing character even when it is a zero", () => {
+    expect(() => decodeBase32("CSQPYRK1E80")).toThrow(Base32Error);
+    expect(() => decodeBase32("0")).toThrow(Base32Error);
+    // The canonical forms for every length still decode.
+    for (let length = 1; length < 12; length++) {
+      const bytes = new Uint8Array(length);
+      expect(decodeBase32(encodeBase32(bytes))).toEqual(bytes);
+    }
+  });
 });
 
 describe("printed lines", () => {
@@ -37,35 +47,54 @@ describe("printed lines", () => {
 
   test("format then parse restores the code", () => {
     const lines = formatLines(code);
-    expect(lines[0]).toMatch(/^01 {2}\S{4}( \S{1,4})* {2}\S{2}$/);
+    expect(lines[0]).toMatch(/^01\/\d{2} {2}\S{4}( \S{1,4})* {2}\S{2}$/);
     const parsed = parseLines(lines.join("\n"));
     expect(parsed.problems).toEqual([]);
     expect(parsed.code).toBe(code);
   });
 
-  test("tolerates a person's retyping: lowercase, ragged spacing, CRLF", () => {
-    const text = formatLines(code).join("\r\n").toLowerCase().replace(/ {2}/g, "   ");
+  test("every line states the total", () => {
+    const lines = formatLines(code);
+    const total = String(lines.length).padStart(2, "0");
+    for (const line of lines) expect(line).toContain(`/${total} `);
+  });
+
+  test("tolerates a person's retyping: lowercase, ragged spacing, CRLF, any order", () => {
+    const text = formatLines(code).reverse().join("\r\n").toLowerCase().replace(/ {2}/g, "   ");
     expect(parseLines(text).code).toBe(code);
   });
 
   test("names the line with a typo", () => {
     const lines = formatLines(code);
-    const damaged = (lines[2] ?? "").replace(
-      /(\d{2} {2})(.)/,
+    lines[2] = (lines[2] ?? "").replace(
+      /(\d{2}\/\d{2} {2})(.)/,
       (_m, a: string, c: string) => a + (c === "A" ? "B" : "A"),
     );
-    lines[2] = damaged;
-    const parsed = parseLines(lines.join("\n"));
-    expect(parsed.problems.join(" ")).toContain("Line 03");
+    expect(parseLines(lines.join("\n")).problems.join(" ")).toContain("Line 03");
   });
 
-  test("reports a missing line", () => {
+  test("reports a missing middle line", () => {
     const lines = formatLines(code);
     lines.splice(1, 1);
-    expect(parseLines(lines.join("\n")).problems.join(" ")).toContain("Line 02");
+    expect(parseLines(lines.join("\n")).problems.join(" ")).toContain("Line 02 is missing");
   });
 
-  test("the check binds the line number", () => {
-    expect(lineChecksum(1, "ABCD")).not.toBe(lineChecksum(2, "ABCD"));
+  test("reports lost TRAILING lines, which a per-line check alone cannot see", () => {
+    const lines = formatLines(code);
+    expect(lines.length).toBeGreaterThan(3);
+    const parsed = parseLines(lines.slice(0, -2).join("\n"));
+    expect(parsed.code).toBe("");
+    expect(parsed.problems.join(" ")).toMatch(/Lines \d{2}-\d{2} are missing/);
+  });
+
+  test("lines from two different codes are not mixed", () => {
+    const other = formatLines(encodeBase32(crypto.getRandomValues(new Uint8Array(40))));
+    const mixed = [...formatLines(code).slice(0, 2), ...other.slice(0, 1)];
+    expect(parseLines(mixed.join("\n")).problems.length).toBeGreaterThan(0);
+  });
+
+  test("the check binds the line number and the total", () => {
+    expect(lineChecksum(1, 5, "ABCD")).not.toBe(lineChecksum(2, 5, "ABCD"));
+    expect(lineChecksum(1, 5, "ABCD")).not.toBe(lineChecksum(1, 6, "ABCD"));
   });
 });

@@ -83,6 +83,9 @@ export async function build(options: BuildOptions = {}): Promise<BuildResult> {
   const repo = "https://github.com/jclement/glasshouse";
 
   const bundle = await esbuild.build({
+    // absWorkingDir keeps the (unminified) bundle's relative path comments identical wherever the
+    // build is started from; without it the bytes, and so the hash, depend on the current directory.
+    absWorkingDir: ROOT,
     entryPoints: [join(ROOT, "src/main.ts")],
     bundle: true,
     write: false,
@@ -115,6 +118,9 @@ export async function build(options: BuildOptions = {}): Promise<BuildResult> {
   }
 
   const style = readFileSync(join(ROOT, "src/style.css"), "utf8");
+  if (style.toLowerCase().includes("</style")) {
+    throw new Error('The stylesheet contains "</style", which is unsafe to inline.');
+  }
   const template = readFileSync(join(ROOT, "src/app.html"), "utf8");
   const csp = contentSecurityPolicy(sha256Base64(script), sha256Base64(style));
 

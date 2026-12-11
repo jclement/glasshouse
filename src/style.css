@@ -397,6 +397,18 @@ progress {
 
 /* ---- passphrase, secret, code ---- */
 
+details.optional {
+  margin: 10px 0;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  padding: 6px 10px;
+}
+details.optional summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--color-heading);
+}
+
 .words {
   list-style: none;
   counter-reset: word;
@@ -526,6 +538,11 @@ svg.paper {
     box-shadow: none;
     width: 100%;
   }
+  /* Ctrl/Cmd+P prints the sheet only: a share card prints only from its own Print button. */
+  .paper-wrap:has(.share-card:not(.print-selected)) {
+    display: none !important;
+  }
+
   .print-skip,
   .paper-wrap:has(.print-skip) {
     display: none !important;

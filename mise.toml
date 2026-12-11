@@ -1,14 +1,14 @@
 [tools]
 bun = "1.4.5"
 node = "26.14.0"
-"npm:wrangler" = "4.168.0"
+"npm:wrangler" = "4.173.1"
 
 [env]
 _.path = ["{{config_root}}/node_modules/.bin"]
 
 [tasks.setup]
-description = "Install dependencies (frozen lockfile once one exists)"
-run = "bun install"
+description = "Install dependencies exactly as locked"
+run = "bun install --frozen-lockfile"
 
 [tasks.build]
 description = "Build dist/: the single self-contained crypt.html plus SHA256SUMS and _headers"
@@ -68,50 +68,53 @@ description = "Deploy dist/ to Cloudflare (refuses a dirty tree: the deployed ha
 run = "bun scripts/deploy.ts"
 
 [tasks.release]
-description = "Interactive release: bump version, tag, and push (CI builds, attests and deploys)"
+description = "Interactive release: bump package.json, commit, tag, push (CI builds, attests and deploys)"
 run = """
 #!/bin/bash
 set -e
 
-CURRENT_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.0.0")
-echo "Current version: $CURRENT_TAG"
+# The tag must equal v<package.json version>: the page, the sheets and the Verify tab all print
+# that version, and CI refuses a tag that disagrees with it.
+if [ -n "$(git status --porcelain)" ]; then
+  echo "The working tree has uncommitted changes; commit or stash them first."; exit 1
+fi
+PKG_VERSION=$(node -p 'require("./package.json").version')
+CURRENT_TAG=$(git describe --tags --abbrev=0 2>/dev/null || true)
 
-VERSION_NUM=${CURRENT_TAG#v}
-IFS='.' read -r MAJOR MINOR PATCH <<< "$VERSION_NUM"
-
-NEXT_PATCH="v$MAJOR.$MINOR.$((PATCH + 1))"
-NEXT_MINOR="v$MAJOR.$((MINOR + 1)).0"
-NEXT_MAJOR="v$((MAJOR + 1)).0.0"
-
-echo ""
-echo "Select release type:"
-echo "  1) patch  → $NEXT_PATCH"
-echo "  2) minor  → $NEXT_MINOR"
-echo "  3) major  → $NEXT_MAJOR"
-echo "  q) quit"
-echo ""
-read -p "Choice [1]: " CHOICE
-CHOICE=${CHOICE:-1}
-
-case $CHOICE in
-    1) NEW_VERSION=$NEXT_PATCH ;;
-    2) NEW_VERSION=$NEXT_MINOR ;;
-    3) NEW_VERSION=$NEXT_MAJOR ;;
+if [ -z "$CURRENT_TAG" ]; then
+  echo "No release yet. The first release is the version in package.json: v$PKG_VERSION"
+  NEW_VERSION="v$PKG_VERSION"
+else
+  echo "Current version: $CURRENT_TAG"
+  IFS='.' read -r MAJOR MINOR PATCH <<< "${CURRENT_TAG#v}"
+  echo ""
+  echo "Select release type:"
+  echo "  1) patch  -> v$MAJOR.$MINOR.$((PATCH + 1))"
+  echo "  2) minor  -> v$MAJOR.$((MINOR + 1)).0"
+  echo "  3) major  -> v$((MAJOR + 1)).0.0"
+  echo "  q) quit"
+  read -p "Choice [1]: " CHOICE
+  CHOICE=${CHOICE:-1}
+  case $CHOICE in
+    1) NEW_VERSION="v$MAJOR.$MINOR.$((PATCH + 1))" ;;
+    2) NEW_VERSION="v$MAJOR.$((MINOR + 1)).0" ;;
+    3) NEW_VERSION="v$((MAJOR + 1)).0.0" ;;
     q|Q) echo "Cancelled."; exit 0 ;;
     *) echo "Invalid choice"; exit 1 ;;
-esac
+  esac
+  node -e 'const fs=require("fs");const p=JSON.parse(fs.readFileSync("package.json","utf8"));p.version=process.argv[1];fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n")' "${NEW_VERSION#v}"
+  git commit -am "Release $NEW_VERSION"
+fi
 
 echo ""
 echo "Creating release: $NEW_VERSION"
 git tag -a "$NEW_VERSION" -m "Release $NEW_VERSION"
-echo "Created tag: $NEW_VERSION"
-
-read -p "Push tag to origin? [Y/n]: " CONFIRM
+read -p "Push main and the tag to origin? [Y/n]: " CONFIRM
 CONFIRM=${CONFIRM:-Y}
 if [[ "$CONFIRM" =~ ^[Yy]$ ]]; then
-    git push origin "$NEW_VERSION"
-    echo "Pushed. CI will build, attest and deploy."
+  git push origin HEAD "$NEW_VERSION"
+  echo "Pushed. CI will build, attest and deploy."
 else
-    echo "Tag created locally. Push with: git push origin $NEW_VERSION"
+  echo "Tag created locally. Push with: git push origin HEAD $NEW_VERSION"
 fi
 """

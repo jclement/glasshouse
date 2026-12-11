@@ -85,6 +85,7 @@ describe("payload format", () => {
       [2, 3],
       [3, 200],
       [4, 99],
+      [4, 2],
       [1, 9],
       [0, 2],
     ] as const) {
@@ -123,6 +124,8 @@ describe("input parsing", () => {
 
   test("errors are sentences, not stack traces", () => {
     expect(() => parseInput("")).toThrow(/Nothing to read/);
+    expect(() => parseInput("A".repeat(40_000))).toThrow(/far too long/);
+    expect(() => parseInput(`https://crypt.owg.me/#${"0".repeat(30_000)}`)).toThrow(/too long/);
     expect(() => parseInput("HELLO WORLD")).toThrow();
     expect(() => parseInput(encodeBase32(Uint8Array.from([7, 7, 7, 7, 7, 7])))).toThrow(
       /does not look like/,

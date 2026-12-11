@@ -55,7 +55,14 @@ export async function startCamera(
     audio: false,
   });
   video.srcObject = stream;
-  await video.play();
+  try {
+    await video.play();
+  } catch (error) {
+    // Autoplay can be refused after permission was granted: release the camera before failing.
+    for (const track of stream.getTracks()) track.stop();
+    video.srcObject = null;
+    throw error;
+  }
 
   const detector = window.BarcodeDetector
     ? new window.BarcodeDetector({ formats: ["qr_code"] })

@@ -6,7 +6,7 @@
 
 import { CryptError, decrypt, formatId, parseHeader } from "../core/format.ts";
 import { InputError, parseInput } from "../core/input.ts";
-import { combineShares, type Share, ShareError } from "../core/shamir.ts";
+import { combineShares, type Share, ShareError, unpackPassphrase } from "../core/shamir.ts";
 import { normalizePassphrase, unknownWords } from "../core/words.ts";
 import { h, plural, replace } from "./dom.ts";
 import { type CameraScan, decodePhoto, startCamera } from "./scan.ts";
@@ -29,6 +29,8 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
   let sheet: Loaded | null = null;
   const shares = new Map<number, Share>();
   let camera: CameraScan | null = null;
+  /** True while a key derivation is running, so nothing can start a second 128 MiB one. */
+  let busy = false;
   let clearTimer: ReturnType<typeof setTimeout> | undefined;
 
   const input = h("textarea", {
@@ -58,8 +60,9 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
   const video = h("video", { class: "camera", playsinline: true, muted: true });
   video.hidden = true;
   const photo = h("input", { type: "file", accept: "image/*", class: "visually-hidden" });
+  // A label around the input opens the file chooser natively, with no programmatic click.
   const scanButton = h("button", { type: "button" }, "Scan with camera");
-  const photoButton = h("button", { type: "button" }, "Choose a photo of the QR code");
+  const photoButton = h("label", { class: "button" }, "Choose a photo of the QR code", photo);
   const addButton = h("button", { type: "button" }, "Add");
 
   /** The passphrase to use: rebuilt from shares when enough are loaded, else what was typed. */
@@ -70,7 +73,7 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
       return { value: null, problem: null, needed: first.threshold };
     try {
       return {
-        value: new TextDecoder().decode(combineShares([...shares.values()])),
+        value: unpackPassphrase(combineShares([...shares.values()])),
         problem: null,
         needed: first.threshold,
       };
@@ -97,9 +100,9 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
       rows.push(notice("info", "No sheet loaded yet."));
     }
     const first = [...shares.values()][0];
+    const rebuilt = sharePassphrase();
     if (first) {
       const have = [...shares.keys()].sort((a, b) => a - b).join(", ");
-      const rebuilt = sharePassphrase();
       const mismatch =
         sheet && formatId(first.setId) !== sheet.fingerprint
           ? ` These shares belong to sheet ${formatId(first.setId)}, not the sheet loaded (${sheet.fingerprint}).`
@@ -122,11 +125,11 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
     }
     replace(loadedStatus, ...rows);
 
-    const fromShares = sharePassphrase().value !== null;
-    passphrase.disabled = fromShares;
+    const fromShares = rebuilt.value !== null;
+    passphrase.disabled = fromShares || busy;
     reveal.disabled = fromShares;
     decryptButton.disabled =
-      !sheet || (!fromShares && normalizePassphrase(passphrase.value) === "");
+      busy || !sheet || (!fromShares && normalizePassphrase(passphrase.value) === "");
     replace(passphraseHint, fromShares ? "Using the passphrase rebuilt from shares." : "");
     const unknown = unknownWords(passphrase.value);
     if (unknown.length > 0 && !fromShares) {
@@ -142,6 +145,18 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
       if (parsed.kind === "ciphertext") {
         sheet = { bytes: parsed.bytes, fingerprint: parsed.fingerprint };
       } else {
+        const existing = [...shares.values()][0];
+        const sameSet =
+          !existing ||
+          (formatId(existing.setId) === formatId(parsed.share.setId) &&
+            existing.threshold === parsed.share.threshold &&
+            existing.total === parsed.share.total &&
+            existing.data.length === parsed.share.data.length);
+        if (!sameSet) {
+          throw new InputError([
+            "That share is from a different set than the ones already loaded. Use Remove shares first if you want to start again.",
+          ]);
+        }
         shares.set(parsed.share.index, parsed.share);
       }
       input.value = "";
@@ -169,7 +184,7 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
   });
   passphrase.addEventListener("input", refresh);
   passphrase.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !decryptButton.disabled) decryptButton.click();
+    if (event.key === "Enter" && !decryptButton.disabled) void runDecrypt();
   });
 
   const stopCamera = () => {
@@ -202,7 +217,6 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
       );
     }
   });
-  photoButton.addEventListener("click", () => photo.click());
   photo.addEventListener("change", async () => {
     const file = photo.files?.[0];
     photo.value = "";
@@ -222,6 +236,20 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
       replace(inputMessage, notice("error", "That file could not be read as an image."));
     }
   });
+
+  /** Forgets everything sensitive: the secret, the typed passphrase, the shares and the sheet. */
+  const wipeEverything = () => {
+    clearTimeout(clearTimer);
+    replace(resultBox);
+    passphrase.value = "";
+    passphrase.type = "password";
+    reveal.textContent = "Show";
+    input.value = "";
+    shares.clear();
+    sheet = null;
+    stopCamera();
+    refresh();
+  };
 
   const showSecret = (text: string) => {
     const pre = h("pre", { class: "secret" }, text);
@@ -245,26 +273,29 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
         copy.textContent = "Selected: press copy";
       }
     });
-    const wipe = () => {
-      clearTimeout(clearTimer);
-      replace(resultBox);
-    };
-    clear.addEventListener("click", wipe);
-    clearTimer = setTimeout(wipe, AUTO_CLEAR_MS);
+    clear.addEventListener("click", wipeEverything);
+    clearTimeout(clearTimer);
+    clearTimer = setTimeout(wipeEverything, AUTO_CLEAR_MS);
     replace(
       resultBox,
       h("h3", {}, "The secret"),
       pre,
       h("div", { class: "actions" }, hide, copy, clear),
-      h("p", { class: "hint" }, "This clears itself after five minutes."),
+      h(
+        "p",
+        { class: "hint" },
+        "Clear (or five idle minutes) also forgets the passphrase, shares and sheet. It cannot clear your clipboard.",
+      ),
     );
   };
 
-  decryptButton.addEventListener("click", async () => {
-    if (!sheet) return;
+  const runDecrypt = async () => {
+    if (!sheet || busy) return;
+    clearTimeout(clearTimer);
     replace(resultBox);
     const typed = sharePassphrase().value ?? passphrase.value;
-    decryptButton.disabled = true;
+    busy = true;
+    refresh();
     const progress = progressBlock("Deriving the key (memory-hard, takes a few seconds)…");
     replace(resultBox, progress.root);
     await nextPaint();
@@ -281,9 +312,11 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
           : null,
       );
     } finally {
+      busy = false;
       refresh();
     }
-  });
+  };
+  decryptButton.addEventListener("click", () => void runDecrypt());
 
   replace(
     root,
@@ -295,7 +328,7 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
         { class: "card" },
         h("h2", {}, "1. Load the sheet"),
         input,
-        h("div", { class: "actions" }, addButton, scanButton, photoButton, photo),
+        h("div", { class: "actions" }, addButton, scanButton, photoButton),
         video,
         inputMessage,
         loadedStatus,
@@ -309,7 +342,7 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
         h(
           "p",
           { class: "hint" },
-          "Spaces, hyphens and capitals do not matter. If the passphrase was split, load the shares above instead.",
+          "Spaces, hyphens between words and capitals do not matter. If the passphrase was split, load the shares above instead.",
         ),
         h("div", { class: "actions" }, decryptButton),
         resultBox,

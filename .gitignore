@@ -5,3 +5,6 @@ test-results/
 mise.local.toml
 .dev.vars
 *.log
+
+__pycache__/
+*.pyc

@@ -58,14 +58,20 @@ export function decodeBase32(text: string): Uint8Array {
       buffer &= (1 << bits) - 1;
     }
   }
-  // Leftover bits must be zero padding; anything else means a character was damaged or dropped.
-  if (buffer !== 0) throw new Base32Error("The end of this code is damaged or incomplete.");
+  // A canonical code leaves fewer than 5 padding bits, all zero. Five or more means an extra
+  // character; non-zero means a damaged one.
+  if (bits >= 5 || buffer !== 0) {
+    throw new Base32Error("The end of this code is damaged or incomplete.");
+  }
   return Uint8Array.from(out);
 }
 
-/** Two-character check for one printed line. Binds the line number so swapped lines are caught. */
-export function lineChecksum(lineNumber: number, data: string): string {
-  const digest = sha256(new TextEncoder().encode(`${lineNumber}:${data}`));
+/**
+ * Two-character check for one printed line. It binds the line number and the total line count, so
+ * swapped lines are caught and so is a code that has lost its last lines.
+ */
+export function lineChecksum(lineNumber: number, total: number, data: string): string {
+  const digest = sha256(new TextEncoder().encode(`${lineNumber}/${total}:${data}`));
   const value = ((digest[0] ?? 0) << 8) | (digest[1] ?? 0);
   const top = value >>> (16 - CHECK_BITS);
   return ALPHABET[top >>> 5] + (ALPHABET[top & 31] ?? "");
@@ -75,58 +81,92 @@ function pad2(n: number): string {
   return String(n).padStart(2, "0");
 }
 
+/** The first token of a printed line: "03/14". */
+export const LINE_LABEL = /^\d{2,3}\/\d{2,3}$/;
+
 /**
- * Splits base32 text into the printed lines: `01  ABCD EFGH ... XY`, six groups of four, then
- * the check. Lines are numbered from 01.
+ * Splits base32 text into the printed lines: `01/14  ABCD EFGH ... XY`, six groups of four, then
+ * the check. Every line carries its number and the total, so a missing line is reported as such.
  */
 export function formatLines(code: string): string[] {
-  const lines: string[] = [];
   const perLine = GROUP_SIZE * GROUPS_PER_LINE;
+  const total = Math.ceil(code.length / perLine);
+  const lines: string[] = [];
   for (let start = 0, number = 1; start < code.length; start += perLine, number++) {
     const data = code.slice(start, start + perLine);
     const groups = data.match(new RegExp(`.{1,${GROUP_SIZE}}`, "g")) ?? [];
-    lines.push(`${pad2(number)}  ${groups.join(" ")}  ${lineChecksum(number, data)}`);
+    const label = `${pad2(number)}/${pad2(total)}`;
+    lines.push(`${label}  ${groups.join(" ")}  ${lineChecksum(number, total, data)}`);
   }
   return lines;
 }
 
 export interface ParsedLines {
-  /** The data characters of every line that passed its check, joined in order. */
+  /** The data characters of every line, joined in order (empty if there were problems). */
   code: string;
   /** Human-readable problems, one per bad or missing line. Empty when the text is clean. */
   problems: string[];
 }
 
-/** Parses text in the printed line format, verifying every line's number and check. */
+/** "Lines 13 and 14", "Lines 3-5 and 9". */
+function describeMissing(numbers: number[]): string {
+  const ranges: string[] = [];
+  for (let i = 0; i < numbers.length; ) {
+    let j = i;
+    while (numbers[j + 1] === (numbers[j] ?? 0) + 1) j++;
+    ranges.push(
+      j > i ? `${pad2(numbers[i] ?? 0)}-${pad2(numbers[j] ?? 0)}` : pad2(numbers[i] ?? 0),
+    );
+    i = j + 1;
+  }
+  return `Line${numbers.length > 1 ? "s" : ""} ${ranges.join(", ")} ${numbers.length > 1 ? "are" : "is"} missing.`;
+}
+
+/** Parses text in the printed line format, verifying every line's number, total and check. */
 export function parseLines(text: string): ParsedLines {
   const problems: string[] = [];
-  let code = "";
-  let expected = 1;
+  const byNumber = new Map<number, string>();
+  let total = 0;
   const rows = text
     .split(/\r?\n/)
     .map((row) => row.trim())
     .filter((row) => row.length > 0);
   for (const row of rows) {
     const tokens = row.split(/\s+/);
-    const first = tokens[0] ?? "";
-    if (tokens.length < 3 || !/^\d{2,3}$/.test(first)) {
+    const label = tokens[0] ?? "";
+    if (tokens.length < 3 || !LINE_LABEL.test(label)) {
       problems.push(
-        `"${row.slice(0, 24)}" is not a line of the code (expected "01  ABCD EFGH … XY").`,
+        `"${row.slice(0, 24)}" is not a line of the code (expected "01/14  ABCD … XY").`,
       );
       continue;
     }
-    const number = Number.parseInt(first, 10);
+    const [numberText = "", totalText = ""] = label.split("/");
+    const number = Number.parseInt(numberText, 10);
+    const lineTotal = Number.parseInt(totalText, 10);
     const check = normalizeBase32(tokens[tokens.length - 1] ?? "");
     const data = normalizeBase32(tokens.slice(1, -1).join(""));
-    if (number !== expected) {
-      problems.push(`Line ${pad2(expected)} is missing or out of order (found ${first}).`);
-    }
-    expected = number + 1;
-    if (lineChecksum(number, data) !== check) {
-      problems.push(`Line ${first} has a typo: its check characters do not match.`);
+    if (lineChecksum(number, lineTotal, data) !== check) {
+      problems.push(`Line ${numberText} has a typo: its check characters do not match.`);
       continue;
     }
-    code += data;
+    if (total !== 0 && lineTotal !== total) {
+      problems.push(
+        `Line ${numberText} belongs to a different code (it says ${lineTotal} lines, not ${total}).`,
+      );
+      continue;
+    }
+    total = lineTotal;
+    byNumber.set(number, data);
   }
+  if (total > 0) {
+    const missing: number[] = [];
+    for (let n = 1; n <= total; n++) if (!byNumber.has(n)) missing.push(n);
+    if (missing.length > 0 && problems.length === 0) problems.push(describeMissing(missing));
+  }
+  if (problems.length > 0) return { code: "", problems };
+  const code = [...byNumber.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([, data]) => data)
+    .join("");
   return { code, problems };
 }
