@@ -225,7 +225,7 @@ def decrypt(payload, passphrase):
     if len(payload) < 45 + 16 or payload[0] != 1 or payload[1] != 1:
         raise ValueError("not a version 1 crypt payload")
     log_n, r, p = payload[2], payload[3], payload[4]
-    if not (10 <= log_n <= 18 and 1 <= r <= 8 and p == 1):
+    if not (10 <= log_n <= 18 and 1 <= r <= 8 and p == 1 and log_n < 16 * r):
         raise ValueError("key-derivation settings outside the range this format allows")
     salt, nonce = payload[5:21], payload[21:45]
     key = hashlib.scrypt(
@@ -351,8 +351,10 @@ def main():
         sys.exit(f"error: {error}")
     passphrase = os.environ.get("CRYPT_PASSPHRASE") or getpass.getpass("Passphrase: ")
     try:
-        sys.stdout.write(decrypt(payload, passphrase))
-        sys.stdout.write("\n")
+        # The exact bytes, so a redirected secret is the secret; a newline only for a screen.
+        sys.stdout.buffer.write(decrypt(payload, passphrase).encode("utf-8"))
+        if sys.stdout.isatty():
+            sys.stdout.buffer.write(b"\n")
     except ValueError as error:
         sys.exit(f"error: {error}")
 

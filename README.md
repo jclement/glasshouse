@@ -50,7 +50,8 @@ A web page cannot prove its own honesty, so the checks are layered, each indepen
    release (`v*`) publishes `SHA256SUMS` and a GitHub build attestation, so you can rebuild a tag
    and compare (the footer of the page names the commit it was built from, which you can also
    check out and rebuild with `CRYPT_SITE=https://crypt.owg.me/`, since the site address is part of
-   the file):
+   the file; `export MISE_DISABLE_TOOLS=npm:wrangler` first skips the deploy tool, which a rebuild does
+   not need):
 
    ```
    curl -fsSLO https://crypt.owg.me/crypt.html

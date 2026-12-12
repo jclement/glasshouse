@@ -41,7 +41,8 @@ memory; the key is zeroed after use.
 Payload bytes: `01 | 01 | log2N | r | p | salt[16] | nonce[24] | ciphertext | tag[16]`. Key is
 `scrypt(utf8(normalized passphrase), salt, N=2^log2N, r, p, 32)`. Cipher is XChaCha20-Poly1305 with
 the 45 header bytes as associated data. Default cost: N=2^17, r=8, p=1 (128 MiB). On read the
-parameters are bounded (log2N 10-18, r 1-8, p 1), so a crafted link cannot demand gigabytes. The
+parameters are bounded (log2N 10-18, r 1-8, p 1, and log2N < 16r as scrypt itself requires), so a
+crafted link cannot demand gigabytes. The
 printed sheet repeats this so the format survives the website.
 
 The normalized passphrase is the words, lowercase, **as spelled in the EFF list**, joined by single
@@ -131,7 +132,7 @@ passphrase without the app.
     that window, make it again. From this point a format change must change the version byte.
 17. **A result belongs to the input that made it.** If the form changes after encrypting, the sheet
     on screen is marked as the earlier version and cannot be saved or printed until the form matches
-    or a new one is made, including by Ctrl/Cmd+P (emptying an unedited secret box does not count;
+    or a new one is made (also while that new one is being derived), including by Ctrl/Cmd+P (emptying an unedited secret box does not count;
     emptying an edited one does not undo the edit). The "check my copy" verdict is
     cleared by any edit to what was checked.
 
@@ -164,6 +165,7 @@ keeping a verified local copy removes the dependency altogether.
 - Bundled `jsqr` is the largest dependency (the live camera uses the browser's `BarcodeDetector`
   first where it exists; photos always use `jsqr`).
 - The audit is a pattern scan. The deploy job installs `wrangler` from npm without a lockfile for
-  its transitive dependencies while holding the Cloudflare token; it is version-pinned only.
+  its transitive dependencies while holding the Cloudflare token; it is version-pinned only. The
+  build and check jobs switch it off (`MISE_DISABLE_TOOLS`), so it never runs beside the attestation.
 - Scanning a share with a phone's camera app (rather than the decryptor's Scan button) can offer
   "search the web" or "copy" for the text; the card says not to.

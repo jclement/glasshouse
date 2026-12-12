@@ -8,6 +8,9 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    env:
+      # Not needed to check or build, and its dependency tree is not locked.
+      MISE_DISABLE_TOOLS: "npm:wrangler"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

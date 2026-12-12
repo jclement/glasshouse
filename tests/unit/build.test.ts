@@ -21,3 +21,17 @@ test("an empty CRYPT_SITE builds the same bytes as an unset one", async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a build that must match a commit is refused when git cannot name one", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "crypt-build-"));
+  const before = process.env.GIT_DIR;
+  try {
+    process.env.GIT_DIR = join(dir, "no-such-repository");
+    await expect(build({ outDir: dir, requireClean: true })).rejects.toThrow(/cannot say/);
+    expect((await build({ outDir: dir })).commit).toBe("uncommitted");
+  } finally {
+    if (before === undefined) delete process.env.GIT_DIR;
+    else process.env.GIT_DIR = before;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

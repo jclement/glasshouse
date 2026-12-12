@@ -38,7 +38,7 @@ describe("python reference decryptor", () => {
       );
       expect(err).toBe("");
       expect(code).toBe(0);
-      expect(out).toBe(`${secret}\n`);
+      expect(out).toBe(secret);
     }
   });
 
@@ -50,7 +50,7 @@ describe("python reference decryptor", () => {
       "ABACUS-abdomen,zoom able_acid acorn actor adapt",
     );
     expect(code).toBe(0);
-    expect(out).toBe("default cost secret\n");
+    expect(out).toBe("default cost secret");
   }, 60_000);
 
   test("opens a sheet whose passphrase contains hyphenated list words, typed either way", async () => {
@@ -64,7 +64,7 @@ describe("python reference decryptor", () => {
     ]) {
       const { code: exit, out } = await runReference(code, typed);
       expect(exit).toBe(0);
-      expect(out).toBe("hyphens\n");
+      expect(out).toBe("hyphens");
     }
   });
 
@@ -81,7 +81,7 @@ describe("python reference decryptor", () => {
     expect(combined.code).toBe(0);
     expect(combined.out.trim()).toBe(PASSPHRASE);
     const opened = await runReference(encodeBase32(payload), combined.out.trim());
-    expect(opened.out).toBe("split secret\n");
+    expect(opened.out).toBe("split secret");
     const few = await runReference("", "", ["shares", lines[0] as string, lines[1] as string]);
     expect(few.code).not.toBe(0);
     expect(few.err).toContain("need 3");
@@ -113,7 +113,7 @@ describe("python reference decryptor", () => {
     ]) {
       const { code, out } = await runReference(typedLines, typed);
       expect(code).toBe(0);
-      expect(out).toBe("forgiving\n");
+      expect(out).toBe("forgiving");
     }
   });
 
@@ -174,7 +174,7 @@ describe("python reference decryptor", () => {
     expect(await decrypt(payload, PASSPHRASE)).toBe(secret);
     const { code, out } = await runReference(encodeBase32(payload), PASSPHRASE);
     expect(code).toBe(0);
-    expect(out).toBe(`${secret}\n`);
+    expect(out).toBe(secret);
   });
 
   test("uses a spare card when one of them is wrong, whichever it is", async () => {
@@ -189,6 +189,25 @@ describe("python reference decryptor", () => {
       expect(result.code).toBe(0);
       expect(result.out.trim()).toBe(PASSPHRASE);
     }
+  });
+
+  test("writes the secret byte for byte to a pipe, with or without a final newline", async () => {
+    for (const secret of ["abc", "abc\n", "two\r\nlines\r\n"]) {
+      const payload = await encrypt(secret, PASSPHRASE, { kdf: FAST });
+      const { out } = await runReference(encodeBase32(payload), PASSPHRASE);
+      expect(out).toBe(secret);
+    }
+  });
+
+  test("agrees with the app that r = 1 cannot go with log2N = 16", async () => {
+    const payload = await encrypt("bounds", PASSPHRASE, { kdf: FAST });
+    const forged = payload.slice();
+    forged[2] = 16;
+    forged[3] = 1;
+    await expect(decrypt(forged, PASSPHRASE)).rejects.toThrow(/safe range/);
+    const result = await runReference(encodeBase32(forged), PASSPHRASE);
+    expect(result.code).not.toBe(0);
+    expect(result.err).toContain("outside the range");
   });
 
   test("rejects a wrong passphrase", async () => {

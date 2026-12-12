@@ -209,10 +209,7 @@ describe("a sheet on paper", () => {
     const lines = extractLines(text);
     expect(lines.length).toBeGreaterThan(2);
     const damaged = [...lines];
-    damaged[1] = (damaged[1] ?? "").replace(
-      /^(\d{2}\/\d{2}\s+)(\w)/,
-      (_m, a: string, c: string) => a + (c === "7" ? "8" : "7"),
-    );
+    damaged[1] = (damaged[1] ?? "").replace(/\w$/, (c) => (c === "7" ? "8" : "7"));
     await page.getByRole("tab", { name: "Decrypt" }).click();
     await page.getByPlaceholder(/Paste the link/).fill(damaged.join("\n"));
     await page.getByRole("button", { name: "Add", exact: true }).click();
@@ -294,9 +291,9 @@ describe("things a careless print or click must not do", () => {
     await page.getByLabel("Text to protect").fill("x".repeat(3000));
     await page.getByRole("button", { name: "Encrypt", exact: true }).click();
     await page
-      .getByText(/too (dense|large)/)
-      .first()
+      .locator("#panel-encrypt .notice-error", { hasText: /too (dense|large)/ })
       .waitFor({ timeout: 5000 });
+    expect(await page.getByText("Deriving the key").count()).toBe(0);
     expect(await page.locator(".words li").count()).toBe(0);
     await page.close();
   });
@@ -344,7 +341,10 @@ describe("hyphenated Diceware words", () => {
       dice: "61534 66622 11111 11112 11113 11114 11115 11116",
     });
     expect(words.slice(0, 2)).toEqual(["t-shirt", "yo-yo"]);
-    expect(await page.getByText(/Not on the EFF list/).count()).toBe(0);
+    await page.getByRole("tab", { name: "Decrypt" }).click();
+    await page.getByPlaceholder("The passphrase words").fill(words.join(" "));
+    expect(await page.getByText(/not on the EFF word list/i).count()).toBe(0);
+    await page.getByRole("tab", { name: "Encrypt" }).click();
     await confirmPassphrase(page, words);
     await page.close();
   }, 120_000);
@@ -774,4 +774,204 @@ describe("round-3 review fixes", () => {
     expect(await decryptViaUi(restore, words)).toBe(secret);
     await Promise.all([page.close(), restore.close()]);
   }, 300_000);
+});
+
+describe("round-4 review fixes", () => {
+  test("choosing the threshold before the total never lowers it", async () => {
+    const { page } = await openApp();
+    await page.getByLabel("What to do with it").selectOption("shares");
+    const needed = page.getByLabel("Shares needed");
+    const total = page.getByLabel("Total shares");
+    await needed.selectOption("5");
+    expect(await total.inputValue()).toBe("5");
+    await total.selectOption("7");
+    expect(await needed.inputValue()).toBe("5");
+    await total.selectOption("3");
+    expect(await needed.inputValue()).toBe("3");
+    await page.close();
+  });
+
+  test("replacing a share set says every card changes, and nothing old can be saved meanwhile", async () => {
+    const { page } = await openApp();
+    await encryptViaUi(page, { secret: "cards", handling: "shares", threshold: 2, total: 3 });
+    await page.getByRole("button", { name: "Encrypt", exact: true }).click();
+    // Clicked and read in one step: the replacement can finish before a second round trip.
+    const during = await page
+      .getByRole("button", { name: /NEW share cards: replace every one/ })
+      .evaluate((button) => {
+        (button as HTMLButtonElement).click();
+        const buttons = [...document.querySelectorAll("#panel-encrypt button")];
+        const off = (text: string) =>
+          buttons.find((b) => b.textContent === text)?.matches(":disabled");
+        return {
+          notice: document.querySelector("#panel-encrypt .output")?.textContent,
+          sheet: off("Download sheet PDF"),
+          share: off("Share 1 PDF"),
+        };
+      });
+    expect(during.notice).toContain("This one is being replaced");
+    expect([during.sheet, during.share]).toEqual([true, true]);
+    await page.waitForFunction(
+      () => !document.querySelector<HTMLButtonElement>("#panel-encrypt button.primary")?.disabled,
+      null,
+      { timeout: 120_000 },
+    );
+    await page.getByText("This one is being replaced").waitFor({ state: "detached" });
+    await page.close();
+  }, 240_000);
+
+  test("start over during a replacement stays cleared, label included", async () => {
+    const { page } = await openApp();
+    await encryptViaUi(page, { secret: "gone", label: "old label" });
+    await page.getByRole("button", { name: "Encrypt", exact: true }).click();
+    // Replace and both Start over clicks in one step, so all land while the key is being derived.
+    await page.getByRole("button", { name: /NEW passphrase/ }).evaluate((button) => {
+      (button as HTMLButtonElement).click();
+      const startOver = [...document.querySelectorAll("#panel-encrypt button")].find(
+        (b) => b.textContent === "Start over (clear everything)",
+      ) as HTMLButtonElement;
+      startOver.click();
+      startOver.click();
+    });
+    // The button comes back when the dropped derivation finishes.
+    await page.waitForFunction(
+      () => !document.querySelector<HTMLButtonElement>("#panel-encrypt button.primary")?.disabled,
+      null,
+      { timeout: 120_000 },
+    );
+    await page.getByText("Cleared. Your sheet appears here.").waitFor();
+    expect(await page.locator(".words li").count()).toBe(0);
+    expect(await page.getByLabel("Label for the sheet").inputValue()).toBe("");
+    await page.close();
+  }, 240_000);
+
+  test("leaving the page forgets the words, the secret and the passphrase", async () => {
+    const { page } = await openApp();
+    const { words } = await encryptViaUi(page, { secret: "back button" });
+    const pdf = await saveDownload(page, "Download sheet PDF", tempDir());
+    // A download is not leaving.
+    expect(await page.locator(".words li").count()).toBe(8);
+    await page.getByRole("tab", { name: "Decrypt" }).click();
+    await page
+      .getByPlaceholder(/Paste the link/)
+      .fill(extractLines(await pdfRawText(pdf)).join("\n"));
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    expect(await decryptViaUi(page, words)).toBe("back button");
+    await page.evaluate(() =>
+      window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })),
+    );
+    expect(await page.locator("pre.secret").count()).toBe(0);
+    expect(await page.locator(".words li").count()).toBe(0);
+    expect(await page.getByPlaceholder("The passphrase words").inputValue()).toBe("");
+    await page.close();
+  }, 180_000);
+
+  test("Clear is there after a failure, the failure names no words, and success says what opened it", async () => {
+    const { page: maker } = await openApp();
+    const { words } = await encryptViaUi(maker, {
+      secret: "rehearsal",
+      handling: "shares",
+      threshold: 2,
+      total: 3,
+    });
+    const lines = extractLines(
+      await pdfRawText(await saveDownload(maker, "Download sheet PDF", tempDir())),
+    ).join("\n");
+    const card = await maker
+      .locator("#panel-encrypt svg.share-card")
+      .first()
+      .evaluate((svg) => [...svg.querySelectorAll("text")].map((t) => t.textContent).join("\n"));
+
+    const { page } = await openApp();
+    await page.getByRole("tab", { name: "Decrypt" }).click();
+    const box = page.getByPlaceholder(/Paste the link/);
+    await box.fill(lines);
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    // One card of the two needed, and the words typed: it opens, and says the cards were not used.
+    await box.fill(extractLines(card).join("\n"));
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await page.getByText(/1 of 2 needed/).waitFor();
+    expect(await decryptViaUi(page, words)).toBe("rehearsal");
+    expect(await page.locator(".opened-with").textContent()).toContain("NOT with the share cards");
+
+    await page.getByRole("button", { name: "Show" }).click();
+    await page.getByPlaceholder("The passphrase words").fill("zzzwrong abacus");
+    await page.getByRole("button", { name: "Decrypt", exact: true }).click();
+    await page.getByText("see the note under the passphrase").waitFor({ timeout: 120_000 });
+    await page.getByPlaceholder("The passphrase words").fill(words.join(" "));
+    expect(await page.getByText("zzzwrong").count()).toBe(0);
+
+    await page.getByRole("button", { name: "Clear everything" }).click();
+    await page.getByText("No sheet loaded yet.").waitFor();
+    expect(await page.getByPlaceholder("The passphrase words").inputValue()).toBe("");
+    await Promise.all([maker.close(), page.close()]);
+  }, 300_000);
+
+  test("Remove shares also drops a card still being read from a photo", async () => {
+    const { page: maker } = await openApp();
+    await encryptViaUi(maker, { secret: "x", handling: "shares", threshold: 2, total: 3 });
+    const dirA = tempDir();
+    const [one] = await pdfToPngs(await saveDownload(maker, "Share 1 PDF", dirA), dirA);
+    const dirB = tempDir();
+    const [two] = await pdfToPngs(await saveDownload(maker, "Share 2 PDF", dirB), dirB);
+    const { page } = await openApp(APP_URL, {
+      before: (p) =>
+        p.addInitScript(() => {
+          const real = window.createImageBitmap.bind(window);
+          Object.assign(window, {
+            createImageBitmap: (file: Blob) =>
+              new Promise((resolve) => {
+                Object.assign(window, { release: () => resolve(real(file)) });
+              }),
+          });
+        }),
+    });
+    const release = async () => {
+      await page.evaluate(() => (window as unknown as { release(): void }).release());
+      await page.waitForTimeout(1500);
+    };
+    await page.getByRole("tab", { name: "Decrypt" }).click();
+    await page.locator('input[type="file"]').setInputFiles(one as string);
+    await release();
+    await page.getByText(/1 of 2 needed/).waitFor();
+    await page.locator('input[type="file"]').setInputFiles(two as string);
+    await page.getByRole("button", { name: "Remove shares" }).click();
+    await release();
+    expect(await page.getByText(/of 2 needed|passphrase rebuilt/).count()).toBe(0);
+    await Promise.all([maker.close(), page.close()]);
+  }, 240_000);
+
+  test("a browser detector that cannot be set up falls back instead of holding the camera", async () => {
+    const { page } = await openApp(APP_URL, {
+      before: (p) =>
+        p.addInitScript(() => {
+          Object.assign(window, {
+            BarcodeDetector: class {
+              constructor() {
+                throw new Error("no QR support");
+              }
+            },
+          });
+          navigator.mediaDevices.getUserMedia = async () => {
+            const canvas = document.createElement("canvas");
+            const context = canvas.getContext("2d");
+            const stream = canvas.captureStream(10);
+            setInterval(() => context?.fillRect(0, 0, 4, 4), 50);
+            Object.assign(window, { stream });
+            return stream;
+          };
+        }),
+    });
+    await page.getByRole("tab", { name: "Decrypt" }).click();
+    await page.getByRole("button", { name: "Scan with camera" }).click();
+    await page.getByRole("button", { name: "Stop camera" }).click();
+    expect(
+      await page.evaluate(() =>
+        (window as unknown as { stream: MediaStream }).stream
+          .getTracks()
+          .every((track) => track.readyState === "ended"),
+      ),
+    ).toBe(true);
+    await page.close();
+  });
 });

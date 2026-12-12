@@ -87,7 +87,7 @@ describe("printed lines", () => {
     expect(parsed.problems.join(" ")).toMatch(/Lines \d{2}-\d{2} are missing/);
   });
 
-  test("lines from two different codes are not mixed", () => {
+  test("lines from codes of different lengths are not mixed", () => {
     const other = formatLines(encodeBase32(crypto.getRandomValues(new Uint8Array(40))));
     const mixed = [...formatLines(code).slice(0, 2), ...other.slice(0, 1)];
     expect(parseLines(mixed.join("\n")).problems.length).toBeGreaterThan(0);

@@ -560,12 +560,11 @@ svg.paper {
     width: 100%;
   }
   /* Ctrl/Cmd+P prints the sheet only: a share card prints only from its own Print button. */
-  .paper-wrap:has(.share-card:not(.print-selected)) {
+  .paper-wrap.share-wrap:not(.print-selected) {
     display: none !important;
   }
 
-  .print-skip,
-  .paper-wrap:has(.print-skip) {
+  .paper-wrap.print-skip {
     display: none !important;
   }
   /* A sheet made from earlier input prints as a one-line refusal instead. */

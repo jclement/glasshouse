@@ -279,7 +279,7 @@ function instructions(handling: PassphraseHandling): string {
         ? "Enter the passphrase handwritten in the box below."
         : "Enter the passphrase you stored separately.";
   return [
-    "1. Best: open your saved copy of crypt.html and choose Decrypt. Press Scan with camera, or paste the link, or type every numbered line below (one per row) and press Add. Or scan the QR code with a phone and open the link, but only if the address is exactly crypt.owg.me and you still trust that site. Everything after the # stays on your device.",
+    `1. Best: open your saved copy of crypt.html and choose Decrypt. Press Scan with camera, or paste the link, or type every numbered line below (one per row) and press Add. Or scan the QR code with a phone and open the link, but only if the address is exactly ${new URL(SITE_URL).host} and you still trust that site. Everything after the # stays on your device.`,
     `2. ${secondStep}`,
     "3. Check that the sheet id matches this page, then press Decrypt. The secret appears on screen. Nothing is sent anywhere.",
   ].join("\n");
@@ -355,6 +355,10 @@ export function layoutSheet(model: SheetModel): SheetLayout {
     specY += SPEC_ROW;
   }
 
+  // Said where the typed lines start: page one alone has the QR code but not the whole fallback.
+  if (pages.length > 1) {
+    first.rightText(width - MARGIN, textTop, 8, "bold", `KEEP ALL ${pages.length} PAGES`);
+  }
   for (const [i, page] of pages.entries()) footer(page, i + 1, pages.length);
   return { pages: pages.map((p) => p.page()), qr, lossyLabel: label.lossy };
 }

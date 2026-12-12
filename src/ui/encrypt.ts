@@ -143,12 +143,13 @@ function estimateCapacity(
 }
 
 /** Mounts the Encrypt tab into `root`. */
-export function mountEncrypt(root: HTMLElement): void {
+export function mountEncrypt(root: HTMLElement): { wipe(): void } {
   const secret = h("textarea", {
     rows: 8,
     spellcheck: "false",
     autocomplete: "off",
     autocapitalize: "off",
+    autocorrect: "off",
     placeholder: "Recovery codes, a seed phrase, a key, where the safe is…",
   });
   const capacity = h("p", { class: "hint", "aria-live": "polite" }, "Nothing entered yet.");
@@ -295,11 +296,13 @@ export function mountEncrypt(root: HTMLElement): void {
   handling.addEventListener("change", () => {
     shareRow.hidden = handling.value !== "shares";
   });
-  const keepThresholdValid = () => {
+  // Whichever menu was just used wins, and the other follows: a choice is never silently undone.
+  threshold.addEventListener("change", () => {
+    if (Number(threshold.value) > Number(total.value)) total.value = threshold.value;
+  });
+  total.addEventListener("change", () => {
     if (Number(threshold.value) > Number(total.value)) threshold.value = total.value;
-  };
-  threshold.addEventListener("change", keepThresholdValid);
-  total.addEventListener("change", keepThresholdValid);
+  });
 
   const readSettings = (): Settings => ({
     secret: secret.value,
@@ -333,6 +336,22 @@ export function mountEncrypt(root: HTMLElement): void {
   dice.addEventListener("input", () => {
     if (dice.value !== "") lastDice = dice.value;
   });
+  /** Bumped by every new run and by every reset: a run that finishes under an old one is dropped. */
+  let run = 0;
+  /** Forgets the secret and the result, including one still being derived. */
+  const reset = (message: string) => {
+    run++;
+    disarmRenew();
+    shown = null;
+    secret.value = "";
+    label.value = "";
+    dice.value = "";
+    lastSecret = "";
+    lastDice = "";
+    replace(formMessage);
+    replace(output, notice("info", message));
+    refreshEstimate();
+  };
   const markStale = () => {
     if (!shown) return;
     const now = readSettings();
@@ -342,10 +361,13 @@ export function mountEncrypt(root: HTMLElement): void {
   button.addEventListener("click", async () => {
     if (shown && !renewArmed) {
       renewArmed = true;
+      // Old and new share cards look alike and cannot be combined, even when the words are the same.
       button.textContent =
-        source.value === "dice"
-          ? "The same rolls give the same words. Click again to replace the sheet"
-          : "This makes a NEW passphrase. Click again to replace the sheet";
+        shown.settings.handling === "shares"
+          ? "This makes a NEW sheet and NEW share cards: replace every one. Click again"
+          : source.value === "dice"
+            ? "The same rolls give the same words. Click again to replace the sheet"
+            : "This makes a NEW passphrase. Click again to replace the sheet";
       renewTimer = setTimeout(disarmRenew, 6000);
       return;
     }
@@ -383,25 +405,22 @@ export function mountEncrypt(root: HTMLElement): void {
       return;
     }
     button.disabled = true;
+    const mine = ++run;
+    // Nothing from the sheet being replaced may be saved while its successor is made.
+    shown?.setReplacing(true);
     const progress = progressBlock("Deriving the key (memory-hard, takes a few seconds)…");
     replace(formMessage, progress.root);
     await nextPaint();
     try {
       const result = await buildResult(settings, chosenWords, progress.set);
+      if (mine !== run) return;
       replace(formMessage);
-      const view = showResult(output, result, () => {
-        shown = null;
-        secret.value = "";
-        dice.value = "";
-        lastSecret = "";
-        lastDice = "";
-        replace(output, notice("info", "Cleared. Your sheet appears here."));
-        refreshEstimate();
-      });
-      shown = view;
+      shown = showResult(output, result, () => reset("Cleared. Your sheet appears here."));
       // The form may have been edited while the key was being derived.
       markStale();
     } catch (error) {
+      if (mine !== run) return;
+      shown?.setReplacing(false);
       replace(formMessage, notice("error", error instanceof Error ? error.message : String(error)));
     } finally {
       button.disabled = false;
@@ -438,6 +457,8 @@ export function mountEncrypt(root: HTMLElement): void {
   form.addEventListener("input", formEdited);
   form.addEventListener("change", formEdited);
   replace(root, h("div", { class: "split" }, form, output));
+
+  return { wipe: () => reset("Cleared when you left the page. Your sheet appears here.") };
 }
 
 async function buildResult(
@@ -528,6 +549,8 @@ interface ShownResult {
   settings: Settings;
   /** Marks the result as made from earlier input, and blocks printing and saving it. */
   setStale(stale: boolean): void;
+  /** Blocks printing and saving while a sheet that will replace this one is being made. */
+  setReplacing(replacing: boolean): void;
 }
 
 function showResult(output: HTMLElement, result: Result, startOver: () => void): ShownResult {
@@ -548,7 +571,7 @@ function showResult(output: HTMLElement, result: Result, startOver: () => void):
       ? "Write these words on a separate card or keep them in a password manager: not on the sheet, and not on the same printer."
       : settings.handling === "handwrite"
         ? "Write these words in the box at the bottom of the printed sheet, in order."
-        : `The passphrase is split into ${settings.total} shares (any ${settings.threshold} restore it). Hand out the share cards; do not keep this screen or the words.`;
+        : `The passphrase is split into ${settings.total} shares (any ${settings.threshold} restore it). Hand out the share cards; do not keep this screen or the words. The sheet and the cards belong together: if you encrypt again, replace every one of them.`;
 
   const confirmInput = h("input", {
     type: "text",
@@ -690,7 +713,7 @@ function showResult(output: HTMLElement, result: Result, startOver: () => void):
     h(
       "p",
       { class: "print-stale" },
-      "Nothing was printed: the form changed after this sheet was made. Press Encrypt again, or undo the change.",
+      "Nothing was printed: this sheet is out of date. Press Encrypt again, or undo your change to the form.",
     ),
     h(
       "section",
@@ -727,7 +750,7 @@ function showResult(output: HTMLElement, result: Result, startOver: () => void):
     h(
       "section",
       { class: "card" },
-      h("h2", {}, `Preview (${paperName})`),
+      h("h2", {}, `Preview (${paperName}), sheet: ${plural(result.sheetPages.length, "page")}`),
       notice(
         "ok",
         `The QR code was decoded back from its own pixels and matches (${plural(result.payload.length, "byte")} of ciphertext).`,
@@ -735,7 +758,8 @@ function showResult(output: HTMLElement, result: Result, startOver: () => void):
       h(
         "div",
         { class: "papers" },
-        ...allSvgs.map((svg) => h("div", { class: "paper-wrap" }, svg)),
+        ...sheetSvgs.map((svg) => h("div", { class: "paper-wrap" }, svg)),
+        ...shareSvgs.map((svg) => h("div", { class: "paper-wrap share-wrap" }, svg)),
       ),
     ),
     h("div", { class: "actions" }, startOverButton),
@@ -743,23 +767,34 @@ function showResult(output: HTMLElement, result: Result, startOver: () => void):
   output.scrollIntoView({ block: "start", behavior: "smooth" });
 
   let stale = false;
-  return {
-    settings,
-    setStale(next) {
-      if (next === stale) return;
-      stale = next;
-      output.classList.toggle("stale", next);
-      sheetExports.disabled = next;
-      shareExports.disabled = next;
-      replace(
-        staleNotice,
-        next
+  let replacing = false;
+  const update = () => {
+    const blocked = stale || replacing;
+    output.classList.toggle("stale", blocked);
+    sheetExports.disabled = blocked;
+    shareExports.disabled = blocked;
+    replace(
+      staleNotice,
+      replacing
+        ? notice("warn", "Making a new sheet. This one is being replaced: do not use it.")
+        : stale
           ? notice(
               "warn",
               "The form has changed since this sheet was made. The sheet below still holds the earlier version, so saving and printing are off. Press Encrypt to make a new one, or undo the change.",
             )
           : null,
-      );
+    );
+  };
+  return {
+    settings,
+    setStale(next) {
+      if (next === stale) return;
+      stale = next;
+      update();
+    },
+    setReplacing(next) {
+      replacing = next;
+      update();
     },
   };
 }

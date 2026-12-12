@@ -9,6 +9,10 @@ permissions: {}
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # This job signs the attestation: it installs nothing it does not need, and wrangler's
+      # dependency tree is not locked. Only the deploy job has it.
+      MISE_DISABLE_TOOLS: "npm:wrangler"
     permissions:
       contents: read
       id-token: write

@@ -67,9 +67,15 @@ export async function startCamera(
     throw error;
   }
 
-  const detector = window.BarcodeDetector
-    ? new window.BarcodeDetector({ formats: ["qr_code"] })
-    : null;
+  // Some browsers have the detector but no QR support: it then throws, here or on every frame,
+  // and the bundled decoder takes over.
+  let detector: Detector | null = null;
+  try {
+    if (window.BarcodeDetector) detector = new window.BarcodeDetector({ formats: ["qr_code"] });
+  } catch {
+    detector = null;
+  }
+  let failures = 0;
   const canvas = document.createElement("canvas");
   let running = true;
   let last = "";
@@ -81,6 +87,7 @@ export async function startCamera(
       if (video.readyState >= 2) {
         if (detector) {
           found = (await detector.detect(video))[0]?.rawValue ?? null;
+          failures = 0;
         } else {
           canvas.width = video.videoWidth;
           canvas.height = video.videoHeight;
@@ -95,6 +102,7 @@ export async function startCamera(
       }
     } catch {
       // A failed frame is not an error worth surfacing; the next frame will try again.
+      if (detector && ++failures >= 5) detector = null;
     }
     if (running) setTimeout(tick, detector ? 120 : 200);
   };

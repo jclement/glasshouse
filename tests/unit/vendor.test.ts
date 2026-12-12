@@ -23,6 +23,9 @@ describe("vendored files", () => {
   test("the QR code generator is upstream plus exactly the two documented lines", () => {
     const lines = read("qrcodegen.ts").split("\n");
     expect(lines.pop()).toBe("");
+    // The two local lines are pinned too: they are cut off before hashing.
+    expect(lines[0]).toStartWith("// @ts-nocheck");
+    expect(lines.at(-1)).toBe("export { qrcodegen };");
     const upstream = `${lines.slice(1, -1).join("\n")}\n`;
     expect(sha256(upstream)).toBe(pinned("qrcodegen.ts") as string);
   });

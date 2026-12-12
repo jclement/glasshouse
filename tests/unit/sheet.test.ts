@@ -219,6 +219,30 @@ describe("sheet and pdf", () => {
     expect(decodeQr(qr)).toBe(encodeBase32(bytes as Uint8Array));
   });
 
+  test("a sheet that runs over one page says so where the typed lines start", async () => {
+    const texts = async (size: number) => {
+      const payload = await encrypt("x".repeat(size), PASSPHRASE, { kdf: FAST });
+      const layout = layoutSheet({
+        label: "",
+        created: "2026-12-11",
+        payload,
+        ecc: "M",
+        paper: "letter",
+        handling: { kind: "separate" },
+      });
+      const first = (layout.pages[0]?.ops ?? []).flatMap((op) =>
+        op.kind === "text" ? [op.text] : [],
+      );
+      return { pages: layout.pages.length, first: first.join(" ") };
+    };
+    const long = await texts(1000);
+    expect(long.pages).toBeGreaterThan(1);
+    expect(long.first).toContain(`KEEP ALL ${long.pages} PAGES`);
+    const short = await texts(10);
+    expect(short.pages).toBe(1);
+    expect(short.first).not.toContain("KEEP ALL");
+  });
+
   test("the first instruction prefers a saved copy and warns about the live address", async () => {
     const payload = await encrypt("x", PASSPHRASE, { kdf: FAST });
     const layout = layoutSheet({

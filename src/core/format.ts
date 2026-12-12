@@ -72,6 +72,8 @@ export function assertSafeKdf(kdf: KdfParams): void {
     Number.isInteger(kdf.logN) &&
     kdf.logN >= MIN_LOG_N &&
     kdf.logN <= MAX_LOG_N &&
+    // scrypt itself requires N < 2^(128 r / 8); other implementations refuse what breaks it.
+    kdf.logN < 16 * kdf.r &&
     kdf.r >= 1 &&
     kdf.r <= MAX_R &&
     kdf.p >= 1 &&

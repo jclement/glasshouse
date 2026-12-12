@@ -13,7 +13,8 @@ const BUILT_FROM = /^[0-9a-f]{40}$/.test(COMMIT) ? COMMIT : `v${VERSION}`;
 const VERIFY_STEPS = `# 1. Fetch the published file and the checksums, and compare
 curl -fsSLO ${SITE_URL}crypt.html
 curl -fsSLO ${SITE_URL}SHA256SUMS
-shasum -a 256 crypt.html          # must match the line in SHA256SUMS
+shasum -a 256 crypt.html          # matches SHA256SUMS: the download arrived intact
+                                  # (both came from the site; steps 2 and 3 check the source)
 
 # 2. Tagged releases only: check that GitHub's build attested to exactly this file (needs gh)
 gh attestation verify crypt.html --repo jclement/glasshouse
@@ -21,6 +22,7 @@ gh attestation verify crypt.html --repo jclement/glasshouse
 # 3. Or rebuild it yourself from source and compare (needs mise)
 git clone ${REPO_URL}.git && cd glasshouse
 git checkout ${BUILT_FROM}
+export MISE_DISABLE_TOOLS=npm:wrangler   # only needed for deploying
 mise run setup
 # The site address is part of the file, so name the one this copy was built for
 unset CRYPT_COMMIT

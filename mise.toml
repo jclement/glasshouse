@@ -69,12 +69,15 @@ run = "bun scripts/deploy.ts"
 
 [tasks.release]
 description = "Interactive release: bump package.json, commit, tag, push (CI builds, attests and deploys)"
-run = """
+run = '''
 #!/bin/bash
 set -e
 
 # The tag must equal v<package.json version>: the page, the sheets and the Verify tab all print
 # that version, and CI refuses a tag that disagrees with it.
+if [ "$(git branch --show-current)" != "main" ]; then
+  echo "Releases are cut from main; this checkout is on '$(git branch --show-current)'."; exit 1
+fi
 if [ -n "$(git status --porcelain)" ]; then
   echo "The working tree has uncommitted changes; commit or stash them first."; exit 1
 fi
@@ -117,4 +120,4 @@ if [[ "$CONFIRM" =~ ^[Yy]$ ]]; then
 else
   echo "Tag created locally. Push with: git push origin HEAD $NEW_VERSION"
 fi
-"""
+'''

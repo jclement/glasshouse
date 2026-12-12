@@ -31,6 +31,8 @@ export interface DecryptTab {
    * not printed as links and a crafted link could otherwise plant one.
    */
   add(text: string, fromLink?: boolean): void;
+  /** Forgets everything sensitive, as Clear does. */
+  wipe(): void;
   /** Releases the camera (when the tab is hidden). */
   stop(): void;
 }
@@ -46,6 +48,8 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
   // or photo result from before the bump is dropped.
   let scanGeneration = 0;
   let photoGeneration = 0;
+  /** Bumped by every wipe: a decryption that finishes after one shows nothing. */
+  let wipes = 0;
   /** True while a key derivation is running, so nothing can start a second 128 MiB one. */
   let busy = false;
   let clearTimer: ReturnType<typeof setTimeout> | undefined;
@@ -155,6 +159,8 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
       const clear = h("button", { type: "button" }, "Remove shares");
       clear.addEventListener("click", () => {
         shares.clear();
+        // A card still being read from a photo must not come back on its own.
+        photoGeneration++;
         camera?.forget();
         refresh();
       });
@@ -291,7 +297,7 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
         inputMessage,
         notice(
           "error",
-          "The camera is not available here. Choose a photo of the QR code, or type the lines.",
+          "The camera is not available here. Type the numbered lines, or choose a photo of the sheet's QR code. Do not photograph share cards: a photo stays in your photo library and in any cloud backup of it.",
         ),
       );
     } finally {
@@ -341,6 +347,7 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
 
   /** Forgets everything sensitive: the secret, the typed passphrase, the shares and the sheet. */
   const wipeEverything = () => {
+    wipes++;
     clearTimeout(clearTimer);
     replace(resultBox);
     replace(inputMessage);
@@ -354,7 +361,7 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
     refresh();
   };
 
-  const showSecret = (text: string, sheetId: string) => {
+  const showSecret = (text: string, sheetId: string, method: string) => {
     const pre = h("pre", { class: "secret" }, text);
     const hide = h("button", { type: "button" }, "Hide");
     const copy = h("button", { type: "button" }, "Copy");
@@ -384,6 +391,7 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
     replace(
       resultBox,
       h("h3", {}, `The secret (sheet ${sheetId})`),
+      h("p", { class: "hint opened-with" }, method),
       pre,
       h("div", { class: "actions" }, hide, copy, clear),
       h(
@@ -398,7 +406,19 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
     if (!sheet || busy) return;
     clearTimeout(clearTimer);
     replace(resultBox);
-    const typed = sharePassphrase().value ?? passphrase.value;
+    const rebuilt = sharePassphrase();
+    const typed = rebuilt.value ?? passphrase.value;
+    // Said with the result, so a rehearsal cannot pass on typed words and be credited to the cards.
+    const cards = [...shares.keys()]
+      .filter((index) => !rebuilt.inconsistent.includes(index))
+      .sort((a, b) => a - b);
+    const method =
+      rebuilt.value !== null
+        ? `Opened with share cards ${cards.join(", ")}.`
+        : shares.size > 0
+          ? "Opened with the typed words, NOT with the share cards loaded."
+          : "Opened with the typed words.";
+    const wipedAt = wipes;
     // Taken now: the sheet on screen must be the one that is opened, even if a link arrives later.
     const { bytes: payload, fingerprint: sheetId } = sheet;
     busy = true;
@@ -407,20 +427,19 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
     replace(resultBox, progress.root);
     await nextPaint();
     try {
-      showSecret(await decrypt(payload, typed, progress.set), sheetId);
+      const opened = await decrypt(payload, typed, progress.set);
+      if (wipedAt === wipes) showSecret(opened, sheetId, method);
     } catch (error) {
+      if (wipedAt !== wipes) return;
       const message = error instanceof CryptError ? error.message : String(error);
-      const bad = unknownWords(typed);
-      const shown = passphrase.type === "text" || sharePassphrase().value !== null;
       replace(
         resultBox,
         notice("error", message),
-        bad.length > 0
+        // The words are named only by the live hint, which follows Hide and corrections.
+        rebuilt.value === null && unknownWords(typed).length > 0
           ? notice(
               "warn",
-              shown
-                ? `Check these words, they are not on the list: ${bad.join(", ")}`
-                : `${plural(bad.length, "word")} of what you typed ${bad.length === 1 ? "is" : "are"} not on the word list. Press Show to see which.`,
+              "Some of what you typed is not on the word list: see the note under the passphrase.",
             )
           : null,
       );
@@ -431,6 +450,8 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
     }
   };
   decryptButton.addEventListener("click", () => void runDecrypt());
+  const clearAll = h("button", { type: "button", class: "danger" }, "Clear everything");
+  clearAll.addEventListener("click", wipeEverything);
 
   replace(
     root,
@@ -442,7 +463,12 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
         { class: "card" },
         h("h2", {}, "1. Load the sheet"),
         input,
-        h("div", { class: "actions" }, addButton, scanButton, photoButton),
+        h("div", { class: "actions" }, addButton, scanButton, photoButton, clearAll),
+        h(
+          "p",
+          { class: "hint" },
+          "Everything here is forgotten after five minutes without touching the page, or when you leave it. Type or scan share cards rather than photographing them.",
+        ),
         video,
         inputMessage,
         loadedStatus,
@@ -470,5 +496,6 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
       add(text, fromLink);
     },
     stop: stopCamera,
+    wipe: wipeEverything,
   };
 }

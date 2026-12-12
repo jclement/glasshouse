@@ -62,13 +62,16 @@ export function printOnly(selected: Element[], all: Element[], paper: Paper): vo
     `@page { size: ${paper === "a4" ? "A4" : "letter"}; margin: 0 }`,
     sheet.cssRules.length,
   );
+  // The classes go on each page's wrapper, so the print rules need no :has() (a browser without it
+  // would drop the whole rule and print every share card).
+  const wrapper = (element: Element) => element.parentElement ?? element;
   for (const element of all) {
-    element.classList.toggle("print-skip", !selected.includes(element));
-    element.classList.toggle("print-selected", selected.includes(element));
+    wrapper(element).classList.toggle("print-skip", !selected.includes(element));
+    wrapper(element).classList.toggle("print-selected", selected.includes(element));
   }
   const cleanup = () => {
     window.removeEventListener("afterprint", cleanup);
-    for (const element of all) element.classList.remove("print-skip", "print-selected");
+    for (const element of all) wrapper(element).classList.remove("print-skip", "print-selected");
     if (sheet && rule !== undefined) sheet.deleteRule(rule);
   };
   window.addEventListener("afterprint", cleanup);

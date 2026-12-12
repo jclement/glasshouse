@@ -37,25 +37,34 @@ export interface BuildResult {
 const sha256Hex = (text: string) => createHash("sha256").update(text).digest("hex");
 const sha256Base64 = (text: string) => createHash("sha256").update(text).digest("base64");
 
-/** Runs git and returns trimmed stdout, or "" if the command fails (e.g. no commits yet). */
-async function git(...args: string[]): Promise<string> {
-  const proc = Bun.spawn(["git", ...args], { cwd: ROOT, stdout: "pipe", stderr: "pipe" });
+/** Runs git and returns trimmed stdout, or null if the command fails (no git, no commits). */
+async function git(...args: string[]): Promise<string | null> {
+  const proc = Bun.spawn(["git", ...args], {
+    cwd: ROOT,
+    env: process.env,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
   const out = await new Response(proc.stdout).text();
-  return (await proc.exited) === 0 ? out.trim() : "";
+  return (await proc.exited) === 0 ? out.trim() : null;
 }
 
 /** The commit this build is of, with "-dirty" when the tree has uncommitted changes. */
 async function currentCommit(requireClean: boolean): Promise<string> {
   const override = process.env.CRYPT_COMMIT;
   if (override) return override;
-  const head = (await git("rev-parse", "HEAD")) || "uncommitted";
-  const dirty = (await git("status", "--porcelain")) !== "";
-  if (dirty && requireClean) {
+  const head = await git("rev-parse", "HEAD");
+  const status = await git("status", "--porcelain");
+  // Unknown is not clean: a build nobody can identify cannot be rebuilt from its commit.
+  if (requireClean && (head === null || status === null)) {
+    throw new Error("Git cannot say which commit this is, so the build cannot be matched to one.");
+  }
+  if (requireClean && status !== "") {
     throw new Error(
       "The working tree has uncommitted changes; commit first so the build matches a commit.",
     );
   }
-  return dirty ? `${head}-dirty` : head;
+  return status ? `${head}-dirty` : (head ?? "uncommitted");
 }
 
 function contentSecurityPolicy(scriptHash: string, styleHash: string): string {

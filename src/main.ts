@@ -70,10 +70,16 @@ function start(): void {
     networkPill.textContent = result.blocked ? "network blocked" : "NOT SANDBOXED";
   });
 
-  mountEncrypt(panels.encrypt);
+  const encrypt = mountEncrypt(panels.encrypt);
   const decrypt = mountDecrypt(panels.decrypt);
   decryptTab = decrypt;
   mountAbout(panels.verify, probe);
+  // A browser can keep a page it has left and bring it back whole on Back, secret and words
+  // included, with the idle timer frozen meanwhile. So leaving forgets.
+  window.addEventListener("pagehide", () => {
+    encrypt.wipe();
+    decrypt.wipe();
+  });
 
   replace(
     app,
