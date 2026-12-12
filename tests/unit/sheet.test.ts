@@ -153,6 +153,7 @@ describe("sheet and pdf", () => {
     for (const needle of ["Crockford base32", "most significant bit first", "LINES", "SHA-256"]) {
       expect(flat).toContain(needle);
     }
+    expect(flat).toContain("136 bytes: 0x81 | k | n | x (one byte each) | set[4] | y[128]");
     expect(flat).not.toContain("rules above");
     expect(flat).not.toContain("KDF above");
     const base = {
@@ -234,5 +235,9 @@ describe("sheet and pdf", () => {
       .replace(/\s+/g, " ");
     expect(printed).toContain("1. Best: open your saved copy of crypt.html");
     expect(printed).toContain("only if the address is exactly crypt.owg.me");
+    // Someone following only the paper has to be told every button.
+    for (const needle of ["Scan with camera", "press Add", "press Decrypt"]) {
+      expect(printed).toContain(needle);
+    }
   });
 });

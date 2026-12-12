@@ -9,7 +9,12 @@ Everything in here is copied verbatim from upstream, so it can be diffed against
 
 Two local changes to `qrcodegen.ts`, nothing else: a `// @ts-nocheck` first line (upstream is not
 written for `noUncheckedIndexedAccess`) and a last line `export { qrcodegen };` so the bundler can
-import the namespace. To verify, drop those two lines and compare the hash above.
+import the namespace. To verify, drop those two lines and compare the hash above (a unit test does
+this too):
+
+```sh
+sed '1d;$d' src/vendor/qrcodegen.ts | shasum -a 256
+```
 
 The other bundled code comes from npm, pinned in `bun.lock`: `@noble/hashes` and `@noble/ciphers`
 (Paul Miller, audited, zero dependencies) and `jsqr` (QR decoding, used only for the in-app

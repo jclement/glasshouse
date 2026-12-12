@@ -24,7 +24,8 @@ paper survives it even if the printer keeps a copy or a burglar finds the drawer
   (Scanning the QR with a phone opens the live website, which is a convenience: a website can
   change owners, and a saved file cannot.) The sheet prints the full format spec, and
   `tools/reference-decrypt.py` is an independent decryptor, so it still opens even if this website
-  is gone; its `shares` command reads passphrase shares from standard input, never the command line.
+  is gone; its `shares` command reads passphrase shares from standard input. (Passing them as
+  arguments still works, but puts them in your shell history, and it says so.)
 - **Passphrase handling is your call**: keep it separately, handwrite it on the sheet (simplest,
   weakest), or split it into Shamir shares (any _k_ of _n_) printed as separate cards.
 - **Physical dice supported**: type your own rolls instead of trusting the computer's randomness.
@@ -44,11 +45,12 @@ A web page cannot prove its own honesty, so the checks are layered, each indepen
    feed it hostile code and require it to fail. (CSP cannot stop a page navigating away with data
    in the URL, so that is covered here and by the open source, not by the browser.)
 3. **Browser tests** open the built file, use it end to end, and assert nothing non-local was
-   allowed out (`mise run test:e2e`).
+   allowed out, on every page it opens, restores included (`mise run test:e2e`, Chromium only).
 4. **Reproducible builds**: `mise run repro` builds twice and requires identical bytes. A tagged
    release (`v*`) publishes `SHA256SUMS` and a GitHub build attestation, so you can rebuild a tag
    and compare (the footer of the page names the commit it was built from, which you can also
-   check out and rebuild):
+   check out and rebuild with `CRYPT_SITE=https://crypt.owg.me/`, since the site address is part of
+   the file):
 
    ```
    curl -fsSLO https://crypt.owg.me/crypt.html
@@ -91,13 +93,15 @@ Browser tests use Playwright's Chromium (`CRYPT_CHROMIUM` overrides the path). T
 `pdftoppm` and `pdftotext` (poppler) to turn the PDF back into pixels and text.
 
 There are no environment variables and no secrets. Build-time overrides: `CRYPT_SITE` (the URL put
-in QR codes, default `https://crypt.owg.me/`), `CRYPT_COMMIT`, `CRYPT_OUT`.
+in QR codes, default `https://crypt.owg.me/`), `CRYPT_COMMIT`, `CRYPT_OUT`. The first two change the
+bytes, so `mise run deploy` refuses to run with either set.
 
 ## Deployment
 
 Cloudflare Workers static assets, no Worker code: `wrangler.toml` serves `dist/` at
 `crypt.owg.me`. The `_headers` file carries the same CSP as the page. `mise run deploy` refuses a
-dirty tree, so the deployed hash always matches a commit. Tagged releases deploy from CI.
+dirty tree, so the deployed hash always matches a commit. Tagged releases deploy from CI, and only
+after the release files have been published.
 
 ## Status
 

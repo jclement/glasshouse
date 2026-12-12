@@ -103,10 +103,12 @@ passphrase without the app.
     because the words are shown once.
 11. **Own PDF writer.** A few hundred lines for rectangles and standard fonts, deterministic and
     with a vector QR. The preview is the same display list as the PDF.
-12. **Deterministic build.** No timestamps and no dependence on the working directory; the commit id
-    is the only variable, so the same commit gives the same bytes (`mise run repro` builds from two
-    directories). `deploy` refuses a dirty tree; releases tag `v<package.json version>`, which
-    `mise run release` writes and CI enforces, and CI compares the live site's hash to the build.
+12. **Deterministic build.** No timestamps and no dependence on the working directory. The bytes
+    depend on the commit and on two overrides, `CRYPT_SITE` and `CRYPT_COMMIT`; published builds use
+    neither (`deploy` refuses them), and the Verify tab's rebuild recipe names the site. `mise run
+    repro` builds from two directories. `deploy` refuses a dirty tree; releases tag
+    `v<package.json version>`, which `mise run release` writes and CI enforces. CI deploys only after
+    the release files are published, and compares the live site's hash to the build.
 13. **Shares are never bundled.** There is no "download all shares" file, and Ctrl/Cmd+P prints only
     the sheet: a share card prints only from its own button. Printing and saving still put a share
     through a printer or a Downloads folder, which the UI says.
@@ -116,6 +118,8 @@ passphrase without the app.
     key derivation runs at a time on the Decrypt tab (Encrypt and "Check my copy" can each run
     their own). Pasted input is size-capped before it is split or hashed. A link may load a sheet
     but never a share, and the typo hint does not spell out a masked passphrase.
+    A shown secret is labelled with its sheet id and leaves the screen when another sheet loads, and a
+    camera or photo result that arrives after Stop, Clear or a tab change is dropped.
 15. **The sheet prefers a saved copy.** Step 1 on a sheet is "open your saved crypt.html"; scanning
     the QR (which opens the live site) is the convenience, with a warning to check the address.
     A sheet cannot print the hash of the app that made it (a page cannot know its own hash), so the
@@ -124,6 +128,10 @@ passphrase without the app.
     for about an hour on 2026-12-11) used a different line label, share layout and
     hyphenated-word rule under the same version bytes, and is unsupported: if you printed one in
     that window, make it again. From this point a format change must change the version byte.
+17. **A result belongs to the input that made it.** If the form changes after encrypting, the sheet
+    on screen is marked as the earlier version and cannot be saved or printed until the form matches
+    or a new one is made (emptying the secret box does not count). The "check my copy" verdict is
+    cleared by any edit to what was checked.
 
 ## Threat model
 

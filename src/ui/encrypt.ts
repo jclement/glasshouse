@@ -90,6 +90,21 @@ function localDate(): string {
   return `${now.getFullYear()}-${month}-${day}`;
 }
 
+/**
+ * True if the form no longer describes the sheet on screen. An emptied secret box is not a change:
+ * clearing it after encrypting is sensible housekeeping and the sheet is still what was entered.
+ */
+function formChanged(made: Settings, now: Settings): boolean {
+  if (now.secret !== "" && now.secret !== made.secret) return true;
+  if (now.label !== made.label || now.paper !== made.paper || now.ecc !== made.ecc) return true;
+  if (now.source !== made.source || now.handling !== made.handling) return true;
+  if (now.source === "computer" && now.words !== made.words) return true;
+  if (now.source === "dice" && now.dice !== "" && now.dice !== made.dice) return true;
+  return (
+    now.handling === "shares" && (now.threshold !== made.threshold || now.total !== made.total)
+  );
+}
+
 /** QR text of a code decodes back to the same link: catches any encoder/printer-side surprise. */
 function qrDecodesTo(qr: QrMatrix, expected: string): boolean {
   const image = rasterize(qr, 5);
@@ -175,9 +190,14 @@ export function mountEncrypt(root: HTMLElement): void {
   const diceField = field(
     "Dice rolls",
     dice,
-    "Roll five dice per word and type each group of five digits (1-6), as in the EFF Diceware list.",
+    "Roll five dice per word and type each group of five digits (1-6), as in the EFF Diceware list. The number of groups is the number of words.",
   );
   diceField.root.hidden = true;
+  const lengthField = field(
+    "Length",
+    words,
+    "Eight words is about 103 bits: far beyond any guessing attack.",
+  );
   const handling = h(
     "select",
     {},
@@ -268,6 +288,8 @@ export function mountEncrypt(root: HTMLElement): void {
   ecc.addEventListener("change", refreshEstimate);
   source.addEventListener("change", () => {
     diceField.root.hidden = source.value !== "dice";
+    // With dice the rolls decide the length, so the menu would only contradict them.
+    lengthField.root.hidden = source.value === "dice";
   });
   handling.addEventListener("change", () => {
     shareRow.hidden = handling.value !== "shares";
@@ -294,7 +316,7 @@ export function mountEncrypt(root: HTMLElement): void {
   // Encrypting again makes a NEW passphrase and replaces the sheet on screen, so while a result is
   // showing it takes a deliberate second click (a person who only wanted a different paper size
   // would otherwise lose the words they have just written down).
-  let resultShowing = false;
+  let shown: ShownResult | null = null;
   let renewArmed = false;
   let renewTimer: ReturnType<typeof setTimeout> | undefined;
   const disarmRenew = () => {
@@ -302,10 +324,14 @@ export function mountEncrypt(root: HTMLElement): void {
     clearTimeout(renewTimer);
     button.textContent = "Encrypt";
   };
+  const markStale = () => shown?.setStale(formChanged(shown.settings, readSettings()));
   button.addEventListener("click", async () => {
-    if (resultShowing && !renewArmed) {
+    if (shown && !renewArmed) {
       renewArmed = true;
-      button.textContent = "This makes a NEW passphrase. Click again to replace the sheet";
+      button.textContent =
+        source.value === "dice"
+          ? "The same rolls give the same words. Click again to replace the sheet"
+          : "This makes a NEW passphrase. Click again to replace the sheet";
       renewTimer = setTimeout(disarmRenew, 6000);
       return;
     }
@@ -349,14 +375,16 @@ export function mountEncrypt(root: HTMLElement): void {
     try {
       const result = await buildResult(settings, chosenWords, progress.set);
       replace(formMessage);
-      resultShowing = true;
-      showResult(output, result, () => {
-        resultShowing = false;
+      const view = showResult(output, result, () => {
+        shown = null;
         secret.value = "";
         dice.value = "";
         replace(output, notice("info", "Cleared. Your sheet appears here."));
         refreshEstimate();
       });
+      shown = view;
+      // The form may have been edited while the key was being derived.
+      markStale();
     } catch (error) {
       replace(formMessage, notice("error", error instanceof Error ? error.message : String(error)));
     } finally {
@@ -373,7 +401,7 @@ export function mountEncrypt(root: HTMLElement): void {
     field("Label for the sheet", label, "Printed in the clear. Do not put a secret in it.").root,
     h("h2", {}, "2. The passphrase"),
     field("Where the words come from", source).root,
-    field("Length", words, "Eight words is about 103 bits: far beyond any guessing attack.").root,
+    lengthField.root,
     diceField.root,
     field("What to do with it", handling).root,
     shareRow,
@@ -387,6 +415,8 @@ export function mountEncrypt(root: HTMLElement): void {
     h("div", { class: "actions" }, button),
     formMessage,
   );
+  form.addEventListener("input", markStale);
+  form.addEventListener("change", markStale);
   replace(root, h("div", { class: "split" }, form, output));
 }
 
@@ -474,7 +504,13 @@ async function buildResult(
 
 // ---- result view ----
 
-function showResult(output: HTMLElement, result: Result, startOver: () => void): void {
+interface ShownResult {
+  settings: Settings;
+  /** Marks the result as made from earlier input, and blocks printing and saving it. */
+  setStale(stale: boolean): void;
+}
+
+function showResult(output: HTMLElement, result: Result, startOver: () => void): ShownResult {
   const { settings } = result;
   const sheetSvgs = result.sheetPages.map((page) => renderPageSvg(page));
   const shareSvgs = result.sharePages.map((page) => renderPageSvg(page, "share-card"));
@@ -503,7 +539,12 @@ function showResult(output: HTMLElement, result: Result, startOver: () => void):
   });
   const confirmButton = h("button", { type: "button" }, "Check my copy");
   const confirmMessage = h("div", {});
+  confirmInput.addEventListener("input", () => {
+    result.confirmed = false;
+    replace(confirmMessage);
+  });
   const downloads = h("div", { class: "actions" });
+  const staleNotice = h("div", { "aria-live": "polite" });
 
   const paperName = settings.paper === "a4" ? "A4" : "Letter";
   const pdfOf = (pages: Result["sheetPages"], title: string) => renderPdf(pages, title);
@@ -541,6 +582,8 @@ function showResult(output: HTMLElement, result: Result, startOver: () => void):
       return;
     }
     confirmButton.disabled = true;
+    // Held still while it is checked, so the answer cannot land under different words.
+    confirmInput.readOnly = true;
     const progress = progressBlock("Opening the sheet with what you typed…");
     replace(confirmMessage, progress.root);
     await nextPaint();
@@ -559,9 +602,12 @@ function showResult(output: HTMLElement, result: Result, startOver: () => void):
       replace(confirmMessage, notice("error", message));
     } finally {
       confirmButton.disabled = false;
+      confirmInput.readOnly = false;
     }
   });
 
+  const sheetExports = h("fieldset", { class: "bare" }, downloads);
+  const shareExports = h("fieldset", { class: "bare" });
   const shareButtons =
     result.sharePages.length > 0
       ? h(
@@ -615,8 +661,11 @@ function showResult(output: HTMLElement, result: Result, startOver: () => void):
     startOver();
   });
 
+  if (shareButtons) shareExports.append(shareButtons);
+
   replace(
     output,
+    staleNotice,
     h(
       "section",
       { class: "card" },
@@ -634,7 +683,7 @@ function showResult(output: HTMLElement, result: Result, startOver: () => void):
         { class: "hint" },
         `${result.words.length} words, about ${Math.round(result.words.length * BITS_PER_WORD)} bits. Sheet id ${fp}. The words are shown once and are gone when you leave this page.`,
       ),
-      downloads,
+      sheetExports,
       h(
         "details",
         { class: "optional" },
@@ -647,7 +696,7 @@ function showResult(output: HTMLElement, result: Result, startOver: () => void):
         h("div", { class: "row" }, confirmInput, confirmButton),
         confirmMessage,
       ),
-      shareButtons,
+      shareExports,
     ),
     h(
       "section",
@@ -666,4 +715,24 @@ function showResult(output: HTMLElement, result: Result, startOver: () => void):
     h("div", { class: "actions" }, startOverButton),
   );
   output.scrollIntoView({ block: "start", behavior: "smooth" });
+
+  let stale = false;
+  return {
+    settings,
+    setStale(next) {
+      if (next === stale) return;
+      stale = next;
+      sheetExports.disabled = next;
+      shareExports.disabled = next;
+      replace(
+        staleNotice,
+        next
+          ? notice(
+              "warn",
+              "The form has changed since this sheet was made. The sheet below still holds the earlier version, so saving and printing are off. Press Encrypt to make a new one, or undo the change.",
+            )
+          : null,
+      );
+    },
+  };
 }

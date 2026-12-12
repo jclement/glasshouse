@@ -73,6 +73,8 @@ export class ShareError extends Error {}
 /** Bytes of the packed container: length, passphrase, zero padding, 4-byte check. */
 export const PACKED_BYTES = 128;
 const CHECK_BYTES = 4;
+/** The exact size of every share this tool makes. */
+export const SHARE_BYTES = HEADER_BYTES + PACKED_BYTES;
 /** The longest passphrase that fits: 128 minus the length byte and the check. */
 export const MAX_PACKED_PASSPHRASE_BYTES = PACKED_BYTES - 1 - CHECK_BYTES;
 

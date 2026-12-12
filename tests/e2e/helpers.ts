@@ -175,8 +175,8 @@ export function extractLines(text: string): string[] {
   return text
     .split("\n")
     .map((line) => line.trim())
-    .filter((line) => /^\d{2}\/\d{2} +([0-9A-Z]{1,4} +){1,6}[0-9A-Z]{2}$/.test(line))
-    .sort((a, b) => Number(a.slice(0, 2)) - Number(b.slice(0, 2)));
+    .filter((line) => /^\d{2,3}\/\d{2,3} +([0-9A-Z]{1,4} +){1,6}[0-9A-Z]{2}$/.test(line))
+    .sort((a, b) => Number.parseInt(a, 10) - Number.parseInt(b, 10));
 }
 
 /**

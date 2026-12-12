@@ -2,7 +2,7 @@
 // a saved copy. They prove the claims that matter: no network, a printed sheet round-trips back
 // to the secret by QR and by typing, and the passphrase split works end to end.
 
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Browser, Page } from "playwright-core";
@@ -35,6 +35,12 @@ afterAll(async () => {
   await browser.close();
 });
 
+/** Traffic records of every page opened during the current test, checked after each one. */
+const opened: Traffic[] = [];
+afterEach(() => {
+  for (const traffic of opened.splice(0)) expect(escapedRequests(traffic)).toEqual([]);
+});
+
 interface Traffic {
   /** Every URL the page asked for. */
   requests: string[];
@@ -63,6 +69,7 @@ async function openApp(
   const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
   const traffic: Traffic = { requests: [], responded: [], refused: new Map() };
   const problems: string[] = [];
+  opened.push(traffic);
   page.on("request", (request) => traffic.requests.push(request.url()));
   page.on("response", (response) => traffic.responded.push(response.url()));
   page.on("requestfailed", (request) =>
@@ -97,6 +104,7 @@ describe("no network", () => {
     expect(verify).toContain("The browser is refusing the requests this page tries to make");
     expect(verify).toContain("request to an outside host was refused");
     expect(verify).toContain("image load from an outside host was refused");
+    expect(verify).toContain("CRYPT_SITE=https://crypt.owg.me/ mise run build");
     expect(escapedRequests(traffic)).toEqual([]);
     // The probe really did try, and the browser said why it was stopped.
     expect(traffic.refused.get("https://probe.invalid/pixel.png")).toBe("csp");
@@ -137,7 +145,7 @@ describe("a sheet on paper", () => {
     await openCopyCheck(page);
     await page
       .getByPlaceholder("Type the words back, in order")
-      .fill(`${words.slice(0, 7).join(" ")} abacus`);
+      .fill(`${words.slice(0, 7).join(" ")} ${words[7] === "abacus" ? "abdomen" : "abacus"}`);
     await page.getByRole("button", { name: "Check my copy" }).click();
     await page.getByText("That does not match").waitFor();
     await confirmPassphrase(page, words);
@@ -551,4 +559,131 @@ describe("round-2 review fixes", () => {
     expect(photo.border).not.toBe("0px");
     await page.close();
   });
+});
+
+describe("round-3 review fixes", () => {
+  const exportButton = (page: Page) => page.getByRole("button", { name: "Download sheet PDF" });
+
+  test("a sheet made before an edit says so and cannot be saved until it matches the form again", async () => {
+    const { page } = await openApp();
+    await encryptViaUi(page, { secret: "locker 123" });
+    const box = page.getByLabel("Text to protect");
+    await box.fill("locker 124");
+    await page.getByText("The form has changed since this sheet was made").waitFor();
+    expect(await exportButton(page).isDisabled()).toBe(true);
+    expect(await page.getByRole("button", { name: "Print sheet" }).isDisabled()).toBe(true);
+    await box.fill("locker 123");
+    expect(await exportButton(page).isDisabled()).toBe(false);
+    // Emptying the box afterwards is housekeeping, not a change to the sheet.
+    await box.fill("");
+    expect(await exportButton(page).isDisabled()).toBe(false);
+    await page.close();
+  }, 120_000);
+
+  test("an edit made while the key is being derived is caught when the sheet appears", async () => {
+    const { page } = await openApp();
+    await page.getByLabel("Text to protect").fill("locker 123");
+    await page.getByRole("button", { name: "Encrypt", exact: true }).click();
+    await page.getByText("Deriving the key").waitFor();
+    await page.getByLabel("Text to protect").fill("locker 124");
+    await page.locator(".words li").first().waitFor({ timeout: 120_000 });
+    expect(await exportButton(page).isDisabled()).toBe(true);
+    await page.close();
+  }, 120_000);
+
+  test("the confirmation is for the words that were checked, not whatever is in the box now", async () => {
+    const { page } = await openApp();
+    const { words } = await encryptViaUi(page, { secret: "confirm me" });
+    await openCopyCheck(page);
+    const box = page.getByPlaceholder("Type the words back, in order");
+    await box.fill(words.join(" "));
+    await page.getByRole("button", { name: "Check my copy" }).click();
+    expect(await box.getAttribute("readonly")).not.toBeNull();
+    await page.getByText("Verified: the sheet opens").waitFor({ timeout: 120_000 });
+    await box.fill(`${words.join(" ")} x`);
+    expect(await page.getByText("Verified: the sheet opens").count()).toBe(0);
+    await page.close();
+  }, 120_000);
+
+  test("loading another sheet removes the first one's secret, and a scan keeps a half-typed draft", async () => {
+    const { page } = await openApp();
+    const { words } = await encryptViaUi(page, { secret: "first account" });
+    const first = await saveDownload(page, "Download sheet PDF", tempDir());
+    const { page: other } = await openApp();
+    await encryptViaUi(other, { secret: "second account" });
+    const dirB = tempDir();
+    const second = await saveDownload(other, "Download sheet PDF", dirB);
+    const [secondPng] = await pdfToPngs(second, dirB);
+    const firstLines = extractLines(await pdfRawText(first)).join("\n");
+
+    const { page: restore } = await openApp();
+    await restore.getByRole("tab", { name: "Decrypt" }).click();
+    const draft = restore.getByPlaceholder(/Paste the link/);
+    await draft.fill(firstLines);
+    await restore.getByRole("button", { name: "Add", exact: true }).click();
+    expect(await decryptViaUi(restore, words)).toBe("first account");
+    await draft.fill("01/09 half typed");
+    await restore.locator('input[type="file"]').setInputFiles(secondPng as string);
+    await restore.locator("pre.secret").waitFor({ state: "detached" });
+    expect(await draft.inputValue()).toBe("01/09 half typed");
+    await Promise.all([page.close(), other.close(), restore.close()]);
+  }, 300_000);
+
+  test("a camera granted after the tab was left is released at once", async () => {
+    const { page } = await openApp();
+    await page.addInitScript(() => {
+      navigator.mediaDevices.getUserMedia = () =>
+        new Promise((resolve) => {
+          Object.assign(window, {
+            grant: () => {
+              const canvas = document.createElement("canvas");
+              const context = canvas.getContext("2d");
+              const stream = canvas.captureStream(10);
+              setInterval(() => context?.fillRect(0, 0, 4, 4), 50);
+              Object.assign(window, { stream });
+              resolve(stream);
+            },
+          });
+        });
+    });
+    await page.reload();
+    await page.getByRole("tab", { name: "Decrypt" }).click();
+    await page.getByRole("button", { name: "Scan with camera" }).click();
+    await page.getByRole("tab", { name: "Encrypt" }).click();
+    await page.evaluate(() => (window as unknown as { grant(): void }).grant());
+    await page.waitForFunction(
+      () =>
+        (window as unknown as { stream: MediaStream }).stream
+          .getTracks()
+          .every((track) => track.readyState === "ended"),
+      null,
+      { timeout: 10_000 },
+    );
+    await page.close();
+  });
+
+  test("with dice the Length menu, which the rolls override, is hidden", async () => {
+    const { page } = await openApp();
+    await page.getByLabel("Where the words come from").selectOption("dice");
+    expect(await page.getByLabel("Length").isVisible()).toBe(false);
+    await page.getByLabel("Where the words come from").selectOption("computer");
+    expect(await page.getByLabel("Length").isVisible()).toBe(true);
+    await page.close();
+  });
+
+  test("a hundred-line sheet prints without collisions and restores by typing", async () => {
+    const secret = "a".repeat(1425);
+    const { page } = await openApp();
+    const { words } = await encryptViaUi(page, { secret });
+    const pdf = await saveDownload(page, "Download sheet PDF", tempDir());
+    expect(overlappingWords(await wordBoxes(pdf))).toEqual([]);
+    const lines = extractLines(await pdfRawText(pdf));
+    expect(lines.length).toBe(100);
+    const { page: restore } = await openApp();
+    await restore.getByRole("tab", { name: "Decrypt" }).click();
+    await restore.getByPlaceholder(/Paste the link/).fill(lines.join("\n"));
+    await restore.getByRole("button", { name: "Add", exact: true }).click();
+    expect(await decryptViaUi(restore, words)).toBe(secret);
+    await Promise.all([page.close(), restore.close()]);
+  }, 300_000);
 });

@@ -15,6 +15,10 @@ import { nextPaint, notice, progressBlock } from "./widgets.ts";
 /** Everything sensitive is forgotten after this long with no keyboard, pointer or touch activity. */
 const IDLE_CLEAR_MS = 5 * 60 * 1000;
 
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((value, i) => value === b[i]);
+}
+
 interface Loaded {
   bytes: Uint8Array;
   fingerprint: string;
@@ -38,6 +42,9 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
   let camera: CameraScan | null = null;
   /** True while the browser is still asking for camera permission. */
   let starting = false;
+  /** Bumped by Stop, Clear, a tab change or a newer photo: results from before it are dropped. */
+  let scanGeneration = 0;
+  let photoGeneration = 0;
   /** True while a key derivation is running, so nothing can start a second 128 MiB one. */
   let busy = false;
   let clearTimer: ReturnType<typeof setTimeout> | undefined;
@@ -190,6 +197,8 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
         ]);
       }
       if (parsed.kind === "ciphertext") {
+        // A different sheet takes the old one's secret off the screen with it.
+        if (sheet && !sameBytes(sheet.bytes, parsed.bytes)) replace(resultBox);
         sheet = { bytes: parsed.bytes, fingerprint: parsed.fingerprint };
       } else {
         const existing = [...shares.values()][0];
@@ -206,7 +215,8 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
         }
         shares.set(parsed.share.index, parsed.share);
       }
-      input.value = "";
+      // Only the draft that was just read: a half-typed card survives a camera scan.
+      if (input.value === text) input.value = "";
       refresh();
       armIdle();
       return true;
@@ -240,6 +250,7 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
   });
 
   const stopCamera = () => {
+    scanGeneration++;
     camera?.stop();
     camera = null;
     video.hidden = true;
@@ -254,14 +265,23 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
     replace(inputMessage);
     starting = true;
     scanButton.disabled = true;
+    const generation = ++scanGeneration;
     try {
       video.hidden = false;
-      camera = await startCamera(video, (code) => {
-        if (add(code))
+      const started = await startCamera(video, (code) => {
+        if (generation === scanGeneration && add(code))
           replace(inputMessage, notice("ok", "Scanned. Scan the next code, or stop the camera."));
       });
+      // Stopped, cleared or hidden while permission was pending: give the camera straight back.
+      if (generation !== scanGeneration) {
+        started.stop();
+        video.hidden = true;
+        return;
+      }
+      camera = started;
       scanButton.textContent = "Stop camera";
     } catch {
+      if (generation !== scanGeneration) return;
       stopCamera();
       replace(
         inputMessage,
@@ -279,8 +299,10 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
     const file = photo.files?.[0];
     photo.value = "";
     if (!file) return;
+    const generation = ++photoGeneration;
     try {
       const text = await decodePhoto(file);
+      if (generation !== photoGeneration) return;
       if (text === null)
         replace(
           inputMessage,
@@ -291,6 +313,7 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
         );
       else add(text);
     } catch {
+      if (generation !== photoGeneration) return;
       replace(inputMessage, notice("error", "That file could not be read as an image."));
     }
   });
@@ -323,11 +346,12 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
     input.value = "";
     shares.clear();
     sheet = null;
+    photoGeneration++;
     stopCamera();
     refresh();
   };
 
-  const showSecret = (text: string) => {
+  const showSecret = (text: string, sheetId: string) => {
     const pre = h("pre", { class: "secret" }, text);
     const hide = h("button", { type: "button" }, "Hide");
     const copy = h("button", { type: "button" }, "Copy");
@@ -356,7 +380,7 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
     armIdle();
     replace(
       resultBox,
-      h("h3", {}, "The secret"),
+      h("h3", {}, `The secret (sheet ${sheetId})`),
       pre,
       h("div", { class: "actions" }, hide, copy, clear),
       h(
@@ -373,14 +397,14 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
     replace(resultBox);
     const typed = sharePassphrase().value ?? passphrase.value;
     // Taken now: the sheet on screen must be the one that is opened, even if a link arrives later.
-    const payload = sheet.bytes;
+    const { bytes: payload, fingerprint: sheetId } = sheet;
     busy = true;
     refresh();
     const progress = progressBlock("Deriving the key (memory-hard, takes a few seconds)…");
     replace(resultBox, progress.root);
     await nextPaint();
     try {
-      showSecret(await decrypt(payload, typed, progress.set));
+      showSecret(await decrypt(payload, typed, progress.set), sheetId);
     } catch (error) {
       const message = error instanceof CryptError ? error.message : String(error);
       const bad = unknownWords(typed);

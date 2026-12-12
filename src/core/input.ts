@@ -8,7 +8,7 @@
 
 import { Base32Error, decodeBase32, normalizeBase32, parseLabel, parseLines } from "./base32.ts";
 import { CryptError, FORMAT_VERSION, fingerprint, parseHeader } from "./format.ts";
-import { parseShare, SHARE_VERSION, type Share, ShareError } from "./shamir.ts";
+import { parseShare, SHARE_BYTES, SHARE_VERSION, type Share, ShareError } from "./shamir.ts";
 
 export type ParsedInput =
   | { kind: "ciphertext"; bytes: Uint8Array; fingerprint: string }
@@ -86,6 +86,11 @@ export function parseInput(text: string): ParsedInput {
       return { kind: "ciphertext", bytes, fingerprint: fingerprint(bytes) };
     }
     if (bytes[0] === SHARE_VERSION) {
+      if (bytes.length !== SHARE_BYTES) {
+        throw new InputError([
+          `This share is incomplete or has extra text: ${bytes.length} of ${SHARE_BYTES} bytes. Enter the whole card, and only one card at a time.`,
+        ]);
+      }
       return { kind: "share", share: parseShare(bytes), bytes, fingerprint: fingerprint(bytes) };
     }
   } catch (error) {

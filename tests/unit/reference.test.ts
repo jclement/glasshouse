@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { encodeBase32, formatLines } from "../../src/core/base32.ts";
-import { encrypt, payloadId } from "../../src/core/format.ts";
+import { decrypt, encrypt, payloadId } from "../../src/core/format.ts";
 import { packPassphrase, splitSecret } from "../../src/core/shamir.ts";
 
 const FAST = { logN: 10, r: 8, p: 1 };
@@ -18,7 +18,10 @@ async function runReference(input: string, passphrase: string, args: string[] = 
     env: { PATH: process.env.PATH ?? "", CRYPT_PASSPHRASE: passphrase },
   });
   const [out, err] = await Promise.all([
-    new Response(proc.stdout).text(),
+    // Not .text(): that strips a leading U+FEFF, which is one of the things being checked.
+    new Response(proc.stdout)
+      .arrayBuffer()
+      .then((bytes) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes)),
     new Response(proc.stderr).text(),
   ]);
   return { code: await proc.exited, out, err };
@@ -162,6 +165,29 @@ describe("python reference decryptor", () => {
         bad,
       ]);
       expect(result.code).not.toBe(0);
+    }
+  });
+
+  test("keeps a leading U+FEFF, the same as the app", async () => {
+    const secret = "\uFEFFabc\uFEFFdef";
+    const payload = await encrypt(secret, PASSPHRASE, { kdf: FAST });
+    expect(await decrypt(payload, PASSPHRASE)).toBe(secret);
+    const { code, out } = await runReference(encodeBase32(payload), PASSPHRASE);
+    expect(code).toBe(0);
+    expect(out).toBe(`${secret}\n`);
+  });
+
+  test("uses a spare card when one of them is wrong, whichever it is", async () => {
+    const shares = splitSecret(packPassphrase(PASSPHRASE), 2, 3, new Uint8Array([9, 9, 9, 9]));
+    for (const wrong of [0, 1, 2]) {
+      const cards = shares.map((share, i) => {
+        const copy = share.slice();
+        if (i === wrong) copy[20] = (copy[20] ?? 0) ^ 1;
+        return encodeBase32(copy);
+      });
+      const result = await runReference(cards.join("\n\n"), "", ["shares"]);
+      expect(result.code).toBe(0);
+      expect(result.out.trim()).toBe(PASSPHRASE);
     }
   });
 

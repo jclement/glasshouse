@@ -24,6 +24,7 @@ passphrase words, lowercase, spelled as in the EFF list and joined by single spa
 
 import getpass
 import hashlib
+import itertools
 import os
 import re
 import struct
@@ -287,7 +288,16 @@ def combine_shares(texts):
     distinct = {s["x"]: s for s in shares}
     if len(distinct) < first["k"]:
         raise ValueError(f"need {first['k']} different shares, have {len(distinct)}")
-    used = list(distinct.values())[: first["k"]]
+    # Any k cards will do, so a mistyped one does not block the others: try each choice of k.
+    for used in itertools.combinations(distinct.values(), first["k"]):
+        passphrase = open_container(interpolate(used))
+        if passphrase is not None:
+            return passphrase
+    raise ValueError("these shares do not combine: one has a typo or is from another set")
+
+
+def interpolate(used):
+    """The 128 split bytes, from exactly k shares."""
     secret = bytearray(128)
     for position in range(128):
         total = 0
@@ -299,12 +309,19 @@ def combine_shares(texts):
                 basis = gf_mul(basis, gf_mul(other["x"], gf_inv(share["x"] ^ other["x"])))
             total ^= gf_mul(share["y"][position], basis)
         secret[position] = total
+    return secret
+
+
+def open_container(secret):
+    """The passphrase inside len | passphrase | zeros | check, or None if it does not hold up."""
     length = secret[0]
     check = hashlib.sha256(bytes(secret[:124])).digest()[:4]
-    padding = bytes(secret[1 + length : 124]) if 1 <= length <= 123 else b"x"
-    if bytes(secret[124:]) != check or not 1 <= length <= 123 or any(padding):
-        raise ValueError("these shares do not combine: one has a typo or is from another set")
-    return bytes(secret[1 : 1 + length]).decode("utf-8")
+    if bytes(secret[124:]) != check or not 1 <= length <= 123 or any(secret[1 + length : 124]):
+        return None
+    try:
+        return bytes(secret[1 : 1 + length]).decode("utf-8")
+    except UnicodeDecodeError:
+        return None
 
 
 def read_share_blocks():

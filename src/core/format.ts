@@ -169,7 +169,8 @@ export async function decrypt(
     const plain = xchacha20poly1305(key, nonce, payload.slice(0, HEADER_BYTES)).decrypt(
       payload.slice(HEADER_BYTES),
     );
-    return new TextDecoder("utf-8", { fatal: true }).decode(plain);
+    // ignoreBOM keeps a leading U+FEFF: it is part of what was encrypted, not a byte-order mark.
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(plain);
   } catch {
     throw new CryptError("auth", "Wrong passphrase, or this code has been damaged.");
   } finally {

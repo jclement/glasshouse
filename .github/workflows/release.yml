@@ -52,7 +52,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
   deploy:
-    needs: build
+    # After publish, so the site never serves a version whose release files do not exist.
+    needs: [build, publish]
     runs-on: ubuntu-latest
     permissions:
       contents: read

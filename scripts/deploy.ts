@@ -9,6 +9,14 @@ import { build } from "./build.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 
+// These change the bytes, so a deploy made with them could not be rebuilt from its commit.
+for (const name of ["CRYPT_COMMIT", "CRYPT_SITE"]) {
+  if (process.env[name]) {
+    console.error(`${name} is set; unset it. The published site is built from the commit alone.`);
+    process.exit(1);
+  }
+}
+
 const result = await build({ requireClean: true });
 console.log(`deploying v${result.version} commit ${result.commit.slice(0, 12)}`);
 console.log(`sha256 ${result.sha256}`);

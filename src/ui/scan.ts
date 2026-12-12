@@ -88,7 +88,8 @@ export async function startCamera(
           found = decodeCanvas(canvas);
         }
       }
-      if (found && found !== last) {
+      // Stop may have been pressed while this frame was being decoded.
+      if (running && found && found !== last) {
         last = found;
         onCode(found);
       }

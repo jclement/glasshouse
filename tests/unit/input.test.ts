@@ -5,6 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { encodeBase32, formatLines, parseLabel, parseLines } from "../../src/core/base32.ts";
 import { encrypt } from "../../src/core/format.ts";
 import { InputError, parseInput } from "../../src/core/input.ts";
+import { packPassphrase, splitSecret } from "../../src/core/shamir.ts";
 
 const FAST = { logN: 10, r: 8, p: 1 };
 const PASSPHRASE = "abacus abdomen zoom able acid acorn actor adapt";
@@ -37,8 +38,10 @@ describe("line labels", () => {
     for (const label of ["00/00", "00/05", "07/05"]) {
       expect(parseLines(`${label}${body}`).problems.length).toBeGreaterThan(0);
     }
-    const dupe = [...lines, (lines[0] ?? "").replace(/ \w\w$/, " 00")].join("\n");
-    expect(parseLines(dupe).problems.length).toBeGreaterThan(0);
+    // Line 1 of another sheet of the same length: valid check characters, different text.
+    const other = await linesFor(300);
+    const dupe = [...lines, other[0] ?? ""].join("\n");
+    expect(parseLines(dupe).problems).toEqual(["Line 01 appears twice with different text."]);
   });
 
   test("a heading pasted along with the lines is named, not misread", async () => {
@@ -63,5 +66,16 @@ describe("printed lines typed WITHOUT their labels", () => {
     const code = encodeBase32(payload);
     const wrapped = `${code.slice(0, 40)}\n${code.slice(40)}`;
     expect(parseInput(wrapped).bytes).toEqual(payload);
+  });
+});
+
+describe("a share that lost or gained characters", () => {
+  test("is refused on its own, so it cannot make the whole cards look like strangers", () => {
+    const shares = splitSecret(packPassphrase(PASSPHRASE), 2, 3, new Uint8Array([1, 2, 3, 4]));
+    const code = encodeBase32(shares[0] as Uint8Array);
+    expect(parseInput(code).kind).toBe("share");
+    for (const wrong of [code.slice(0, -2), `${code}00`]) {
+      expect(() => parseInput(wrong)).toThrow(/incomplete or has extra text/);
+    }
   });
 });

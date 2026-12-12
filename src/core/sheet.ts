@@ -189,7 +189,7 @@ function specLines(payload: Uint8Array): string[] {
 /** The format of a passphrase share, printed on every share card and on a sheet that has shares. */
 function shareSpecLines(): string[] {
   return [
-    "SHARE    0x81 | k | n | x | set[4] | y[128] (one byte each, except y): k needed, n made, x = 1..n this share's index, set = first 4 bytes of the sheet payload's SHA-256, y = one byte per secret byte",
+    "SHARE    136 bytes: 0x81 | k | n | x (one byte each) | set[4] | y[128]: k needed, n made, x = 1..n this share's index, set = first 4 bytes of the sheet payload's SHA-256, y = one byte per secret byte",
     "FIELD    GF(256) modulo x^8+x^4+x^3+x+1 (0x11b). Each secret byte is f(0) of a random degree k-1 polynomial f; y = f(x). Any k shares rebuild it by Lagrange interpolation at 0",
     `SECRET   128 bytes: len (1 byte) | passphrase (UTF-8: ${WORDS_RULE}) | zero padding | check; check = first 4 bytes of SHA-256 of the preceding 124 bytes`,
   ];
@@ -274,19 +274,19 @@ function drawPassphraseBox(page: PageBuilder, y: number, handling: PassphraseHan
 function instructions(handling: PassphraseHandling): string {
   const secondStep =
     handling.kind === "shares"
-      ? `Enter any ${handling.threshold} of the ${handling.total} passphrase shares (scan each share's QR code or type its lines).`
+      ? `Load any ${handling.threshold} of the ${handling.total} passphrase shares: scan each card's QR code, or type its numbered lines and press Add, one card at a time.`
       : handling.kind === "handwrite"
         ? "Enter the passphrase handwritten in the box below."
         : "Enter the passphrase you stored separately.";
   return [
-    "1. Best: open your saved copy of crypt.html, choose Decrypt, and paste the link or type the lines below. Or scan the QR code with a phone and open the link, but only if the address is exactly crypt.owg.me and you still trust that site. Everything after the # stays on your device.",
+    "1. Best: open your saved copy of crypt.html and choose Decrypt. Press Scan with camera, or paste the link, or type every numbered line below (one per row) and press Add. Or scan the QR code with a phone and open the link, but only if the address is exactly crypt.owg.me and you still trust that site. Everything after the # stays on your device.",
     `2. ${secondStep}`,
-    "3. The secret appears on screen. Nothing is sent anywhere.",
+    "3. Check that the sheet id matches this page, then press Decrypt. The secret appears on screen. Nothing is sent anywhere.",
   ].join("\n");
 }
 
 const NO_SITE_TEXT =
-  "Prefer a saved copy of crypt.html (the entire app is that one file): open it, choose Decrypt, and paste the link or type the lines below. A website can change owners; a file you saved cannot. Or run tools/reference-decrypt.py from the repository. The spec at the bottom is enough to write your own decryptor.";
+  "Prefer a saved copy of crypt.html (the entire app is that one file): open it and choose Decrypt. A website can change owners; a file you saved cannot. Or run tools/reference-decrypt.py from the repository. The spec at the bottom is enough to write your own decryptor.";
 
 /** Lays out the main sheet (and any continuation pages for very long ciphertext). */
 export function layoutSheet(model: SheetModel): SheetLayout {

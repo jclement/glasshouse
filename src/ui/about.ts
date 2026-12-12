@@ -21,7 +21,10 @@ gh attestation verify crypt.html --repo jclement/glasshouse
 # 3. Or rebuild it yourself from source and compare (needs mise)
 git clone ${REPO_URL}.git && cd glasshouse
 git checkout ${BUILT_FROM}
-mise run setup && mise run build
+mise run setup
+# The site address is part of the file, so name the one this copy was built for
+unset CRYPT_COMMIT
+CRYPT_SITE=${SITE_URL} mise run build
 shasum -a 256 dist/crypt.html     # same hash: the site is the source
 
 # 4. Then keep crypt.html. Open it from disk, offline. It never needs the site again.`;
