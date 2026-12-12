@@ -119,7 +119,8 @@ passphrase without the app.
     their own). Pasted input is size-capped before it is split or hashed. A link may load a sheet
     but never a share, and the typo hint does not spell out a masked passphrase.
     A shown secret is labelled with its sheet id and leaves the screen when another sheet loads, and a
-    camera or photo result that arrives after Stop, Clear or a tab change is dropped.
+    camera or photo result that arrives after Stop, Clear or a tab change is dropped, as is a photo
+    overtaken by something loaded since.
 15. **The sheet prefers a saved copy.** Step 1 on a sheet is "open your saved crypt.html"; scanning
     the QR (which opens the live site) is the convenience, with a warning to check the address.
     A sheet cannot print the hash of the app that made it (a page cannot know its own hash), so the
@@ -130,7 +131,8 @@ passphrase without the app.
     that window, make it again. From this point a format change must change the version byte.
 17. **A result belongs to the input that made it.** If the form changes after encrypting, the sheet
     on screen is marked as the earlier version and cannot be saved or printed until the form matches
-    or a new one is made (emptying the secret box does not count). The "check my copy" verdict is
+    or a new one is made, including by Ctrl/Cmd+P (emptying an unedited secret box does not count;
+    emptying an edited one does not undo the edit). The "check my copy" verdict is
     cleared by any edit to what was checked.
 
 ## Threat model

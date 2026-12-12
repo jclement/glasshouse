@@ -65,8 +65,16 @@ function escapedRequests(traffic: Traffic): string[] {
 
 async function openApp(
   url = APP_URL,
+  options: {
+    viewport?: { width: number; height: number };
+    /** Runs before the page loads (to install a fake clock or stub a browser API). */
+    before?: (page: Page) => Promise<unknown>;
+  } = {},
 ): Promise<{ page: Page; traffic: Traffic; problems: string[] }> {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
+  const page = await browser.newPage({
+    viewport: options.viewport ?? { width: 1280, height: 1000 },
+  });
+  await options.before?.(page);
   const traffic: Traffic = { requests: [], responded: [], refused: new Map() };
   const problems: string[] = [];
   opened.push(traffic);
@@ -436,8 +444,7 @@ describe("split passphrase", () => {
 
 describe("viewport", () => {
   test("no horizontal scroll at phone width on every tab", async () => {
-    const page = await browser.newPage({ viewport: { width: 375, height: 800 } });
-    await page.goto(APP_URL);
+    const { page } = await openApp(APP_URL, { viewport: { width: 375, height: 800 } });
     for (const tab of ["Encrypt", "Decrypt", "Verify"]) {
       await page.getByRole("tab", { name: tab }).click();
       const overflow = await page.evaluate(
@@ -491,9 +498,7 @@ describe("round-2 review fixes", () => {
   }, 240_000);
 
   test("everything is forgotten after five idle minutes, and activity postpones it", async () => {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
-    await page.clock.install();
-    await page.goto(APP_URL);
+    const { page } = await openApp(APP_URL, { before: (p) => p.clock.install() });
     await page.getByRole("tab", { name: "Decrypt" }).click();
     const phrase = page.getByPlaceholder("The passphrase words");
     await phrase.fill("abacus abdomen");
@@ -577,8 +582,91 @@ describe("round-3 review fixes", () => {
     // Emptying the box afterwards is housekeeping, not a change to the sheet.
     await box.fill("");
     expect(await exportButton(page).isDisabled()).toBe(false);
+    // But emptying it after an edit must not bring the old sheet back.
+    await box.fill("locker 124");
+    await box.fill("");
+    expect(await exportButton(page).isDisabled()).toBe(true);
     await page.close();
   }, 120_000);
+
+  test("Ctrl+P prints no sheet while it is out of date", async () => {
+    const { page } = await openApp();
+    await encryptViaUi(page, { secret: "locker 123" });
+    await page.getByLabel("Text to protect").fill("locker 124");
+    await page.emulateMedia({ media: "print" });
+    expect(await page.locator("svg.paper").first().isVisible()).toBe(false);
+    expect(await page.getByText("Nothing was printed").isVisible()).toBe(true);
+    await page.getByLabel("Text to protect").evaluate((element) => {
+      (element as HTMLTextAreaElement).value = "locker 123";
+      element.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(await page.locator("svg.paper").first().isVisible()).toBe(true);
+    expect(await page.getByText("Nothing was printed").isVisible()).toBe(false);
+    await page.close();
+  }, 120_000);
+
+  test("editing the form disarms the replace-the-sheet button", async () => {
+    const { page } = await openApp();
+    await encryptViaUi(page, {
+      secret: "disarm",
+      dice: "11111 11112 11113 11114 11115 11116 11121 11122",
+    });
+    await page.getByRole("button", { name: "Encrypt", exact: true }).click();
+    await page.getByRole("button", { name: /same rolls/ }).waitFor();
+    await page.getByLabel("Where the words come from").selectOption("computer");
+    expect(await page.getByRole("button", { name: /same rolls/ }).count()).toBe(0);
+    await page.close();
+  }, 120_000);
+
+  test("a photo still being decoded is dropped after a newer load or leaving the tab", async () => {
+    const { page: maker } = await openApp();
+    await encryptViaUi(maker, { secret: "sheet A" });
+    const dirA = tempDir();
+    const [pngA] = await pdfToPngs(await saveDownload(maker, "Download sheet PDF", dirA), dirA);
+    const { page: other } = await openApp();
+    const { fingerprint: idB } = await encryptViaUi(other, { secret: "sheet B" });
+    const linesB = extractLines(
+      await pdfRawText(await saveDownload(other, "Download sheet PDF", tempDir())),
+    ).join("\n");
+
+    // Holds each photo decode until the test lets it go.
+    const { page } = await openApp(APP_URL, {
+      before: (p) =>
+        p.addInitScript(() => {
+          const real = window.createImageBitmap.bind(window);
+          Object.assign(window, {
+            createImageBitmap: (file: Blob) =>
+              new Promise((resolve) => {
+                Object.assign(window, { release: () => resolve(real(file)) });
+              }),
+          });
+        }),
+    });
+    const release = async () => {
+      await page.evaluate(() => (window as unknown as { release(): void }).release());
+      // Long enough for the decode that follows to finish and be applied, were it going to be.
+      await page.waitForTimeout(1500);
+    };
+    await page.getByRole("tab", { name: "Decrypt" }).click();
+
+    await page.locator('input[type="file"]').setInputFiles(pngA as string);
+    await page.getByRole("tab", { name: "Encrypt" }).click();
+    await release();
+    await page.getByRole("tab", { name: "Decrypt" }).click();
+    expect(await page.getByText("No sheet loaded yet.").count()).toBe(1);
+
+    await page.locator('input[type="file"]').setInputFiles(pngA as string);
+    await page.getByPlaceholder(/Paste the link/).fill(linesB);
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await release();
+    expect(await page.getByText(`Sheet loaded. id ${idB}`).count()).toBe(1);
+
+    // And an undisturbed photo still loads, so the two checks above are not passing by accident.
+    await page.locator('input[type="file"]').setInputFiles(pngA as string);
+    await release();
+    expect(await page.getByText(`Sheet loaded. id ${idB}`).count()).toBe(0);
+    await Promise.all([maker.close(), other.close(), page.close()]);
+  }, 300_000);
 
   test("an edit made while the key is being derived is caught when the sheet appears", async () => {
     const { page } = await openApp();

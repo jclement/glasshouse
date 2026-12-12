@@ -42,7 +42,8 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
   let camera: CameraScan | null = null;
   /** True while the browser is still asking for camera permission. */
   let starting = false;
-  /** Bumped by Stop, Clear, a tab change or a newer photo: results from before it are dropped. */
+  // Bumped by Stop, Clear and a tab change (photos also by anything newer being loaded): a camera
+  // or photo result from before the bump is dropped.
   let scanGeneration = 0;
   let photoGeneration = 0;
   /** True while a key derivation is running, so nothing can start a second 128 MiB one. */
@@ -215,6 +216,8 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
         }
         shares.set(parsed.share.index, parsed.share);
       }
+      // Anything loaded now is newer than a photo still being decoded.
+      photoGeneration++;
       // Only the draft that was just read: a half-typed card survives a camera scan.
       if (input.value === text) input.value = "";
       refresh();
@@ -251,6 +254,7 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
 
   const stopCamera = () => {
     scanGeneration++;
+    photoGeneration++;
     camera?.stop();
     camera = null;
     video.hidden = true;
@@ -346,7 +350,6 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
     input.value = "";
     shares.clear();
     sheet = null;
-    photoGeneration++;
     stopCamera();
     refresh();
   };

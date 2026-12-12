@@ -91,15 +91,16 @@ function localDate(): string {
 }
 
 /**
- * True if the form no longer describes the sheet on screen. An emptied secret box is not a change:
- * clearing it after encrypting is sensible housekeeping and the sheet is still what was entered.
+ * True if the form no longer describes the sheet on screen. `now` carries the last non-empty secret
+ * and rolls: emptying a box after encrypting is sensible housekeeping, but emptying one that had
+ * been edited must not make the old sheet look current again.
  */
 function formChanged(made: Settings, now: Settings): boolean {
-  if (now.secret !== "" && now.secret !== made.secret) return true;
+  if (now.secret !== made.secret) return true;
   if (now.label !== made.label || now.paper !== made.paper || now.ecc !== made.ecc) return true;
   if (now.source !== made.source || now.handling !== made.handling) return true;
   if (now.source === "computer" && now.words !== made.words) return true;
-  if (now.source === "dice" && now.dice !== "" && now.dice !== made.dice) return true;
+  if (now.source === "dice" && now.dice !== made.dice) return true;
   return (
     now.handling === "shares" && (now.threshold !== made.threshold || now.total !== made.total)
   );
@@ -324,7 +325,20 @@ export function mountEncrypt(root: HTMLElement): void {
     clearTimeout(renewTimer);
     button.textContent = "Encrypt";
   };
-  const markStale = () => shown?.setStale(formChanged(shown.settings, readSettings()));
+  let lastSecret = "";
+  let lastDice = "";
+  secret.addEventListener("input", () => {
+    if (secret.value !== "") lastSecret = secret.value;
+  });
+  dice.addEventListener("input", () => {
+    if (dice.value !== "") lastDice = dice.value;
+  });
+  const markStale = () => {
+    if (!shown) return;
+    const now = readSettings();
+    const last = { ...now, secret: now.secret || lastSecret, dice: now.dice || lastDice };
+    shown.setStale(formChanged(shown.settings, last));
+  };
   button.addEventListener("click", async () => {
     if (shown && !renewArmed) {
       renewArmed = true;
@@ -379,6 +393,8 @@ export function mountEncrypt(root: HTMLElement): void {
         shown = null;
         secret.value = "";
         dice.value = "";
+        lastSecret = "";
+        lastDice = "";
         replace(output, notice("info", "Cleared. Your sheet appears here."));
         refreshEstimate();
       });
@@ -415,8 +431,12 @@ export function mountEncrypt(root: HTMLElement): void {
     h("div", { class: "actions" }, button),
     formMessage,
   );
-  form.addEventListener("input", markStale);
-  form.addEventListener("change", markStale);
+  const formEdited = () => {
+    disarmRenew();
+    markStale();
+  };
+  form.addEventListener("input", formEdited);
+  form.addEventListener("change", formEdited);
   replace(root, h("div", { class: "split" }, form, output));
 }
 
@@ -511,6 +531,7 @@ interface ShownResult {
 }
 
 function showResult(output: HTMLElement, result: Result, startOver: () => void): ShownResult {
+  output.classList.remove("stale");
   const { settings } = result;
   const sheetSvgs = result.sheetPages.map((page) => renderPageSvg(page));
   const shareSvgs = result.sharePages.map((page) => renderPageSvg(page, "share-card"));
@@ -667,6 +688,11 @@ function showResult(output: HTMLElement, result: Result, startOver: () => void):
     output,
     staleNotice,
     h(
+      "p",
+      { class: "print-stale" },
+      "Nothing was printed: the form changed after this sheet was made. Press Encrypt again, or undo the change.",
+    ),
+    h(
       "section",
       { class: "card" },
       h("h2", {}, "Your passphrase"),
@@ -722,6 +748,7 @@ function showResult(output: HTMLElement, result: Result, startOver: () => void):
     setStale(next) {
       if (next === stale) return;
       stale = next;
+      output.classList.toggle("stale", next);
       sheetExports.disabled = next;
       shareExports.disabled = next;
       replace(

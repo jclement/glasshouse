@@ -521,6 +521,10 @@ svg.paper {
 
 /* ---- printing: only the chosen paper pages, edge to edge ---- */
 
+.print-stale {
+  display: none;
+}
+
 @media print {
   body {
     background: #fff;
@@ -563,5 +567,12 @@ svg.paper {
   .print-skip,
   .paper-wrap:has(.print-skip) {
     display: none !important;
+  }
+  /* A sheet made from earlier input prints as a one-line refusal instead. */
+  .output.stale .paper-wrap {
+    display: none !important;
+  }
+  .output.stale .print-stale {
+    display: block;
   }
 }
