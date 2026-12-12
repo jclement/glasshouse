@@ -66,11 +66,10 @@ describe("printed lines", () => {
 
   test("names the line with a typo", () => {
     const lines = formatLines(code);
-    lines[2] = (lines[2] ?? "").replace(
-      /(\d{2}\/\d{2} {2})(.)/,
-      (_m, a: string, c: string) => a + (c === "A" ? "B" : "A"),
-    );
-    expect(parseLines(lines.join("\n")).problems.join(" ")).toContain("Line 03");
+    lines[2] = (lines[2] ?? "").replace(/.$/, (c) => (c === "A" ? "B" : "A"));
+    expect(parseLines(lines.join("\n")).problems).toEqual([
+      "Line 03 has a typo: its check characters do not match.",
+    ]);
   });
 
   test("reports a missing middle line", () => {
@@ -89,8 +88,12 @@ describe("printed lines", () => {
 
   test("lines from codes of different lengths are not mixed", () => {
     const other = formatLines(encodeBase32(crypto.getRandomValues(new Uint8Array(40))));
-    const mixed = [...formatLines(code).slice(0, 2), ...other.slice(0, 1)];
-    expect(parseLines(mixed.join("\n")).problems.length).toBeGreaterThan(0);
+    const mine = formatLines(code);
+    // Every line number appears once, so only the differing total can give the stranger away.
+    const mixed = [other[0] ?? "", ...mine.slice(1)];
+    expect(parseLines(mixed.join("\n")).problems.join(" ")).toContain(
+      "belongs to a different code",
+    );
   });
 
   test("the check binds the line number and the total", () => {

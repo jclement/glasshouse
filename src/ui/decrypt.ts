@@ -251,6 +251,8 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
     refresh();
   });
   passphrase.addEventListener("input", () => {
+    // A failed attempt's messages describe what was typed then, not what is there now.
+    if (!busy && !resultBox.querySelector("pre")) replace(resultBox);
     refresh();
     armIdle();
   });

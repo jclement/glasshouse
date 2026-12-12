@@ -64,7 +64,8 @@ async function currentCommit(requireClean: boolean): Promise<string> {
       "The working tree has uncommitted changes; commit first so the build matches a commit.",
     );
   }
-  return status ? `${head}-dirty` : (head ?? "uncommitted");
+  const commit = head ?? "uncommitted";
+  return status ? `${commit}-dirty` : commit;
 }
 
 function contentSecurityPolicy(scriptHash: string, styleHash: string): string {

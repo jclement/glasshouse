@@ -106,6 +106,17 @@ function formChanged(made: Settings, now: Settings): boolean {
   );
 }
 
+/** What the Encrypt button says when pressing it again would replace the sheet on screen. */
+function renewWarning(hadShares: boolean, makesShares: boolean, dice: boolean): string {
+  const words = dice ? "The same rolls give the same words" : "This makes a NEW passphrase";
+  // Old and new share cards look alike and cannot be combined, even when the words are the same.
+  if (hadShares && makesShares) {
+    return "This makes a NEW sheet and NEW share cards: replace every one. Click again";
+  }
+  if (hadShares) return `${words}; destroy the old share cards. Click again to replace the sheet`;
+  return `${words}. Click again to replace the sheet`;
+}
+
 /** QR text of a code decodes back to the same link: catches any encoder/printer-side surprise. */
 function qrDecodesTo(qr: QrMatrix, expected: string): boolean {
   const image = rasterize(qr, 5);
@@ -361,13 +372,11 @@ export function mountEncrypt(root: HTMLElement): { wipe(): void } {
   button.addEventListener("click", async () => {
     if (shown && !renewArmed) {
       renewArmed = true;
-      // Old and new share cards look alike and cannot be combined, even when the words are the same.
-      button.textContent =
-        shown.settings.handling === "shares"
-          ? "This makes a NEW sheet and NEW share cards: replace every one. Click again"
-          : source.value === "dice"
-            ? "The same rolls give the same words. Click again to replace the sheet"
-            : "This makes a NEW passphrase. Click again to replace the sheet";
+      button.textContent = renewWarning(
+        shown.settings.handling === "shares",
+        handling.value === "shares",
+        source.value === "dice",
+      );
       renewTimer = setTimeout(disarmRenew, 6000);
       return;
     }

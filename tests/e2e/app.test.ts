@@ -289,11 +289,20 @@ describe("things a careless print or click must not do", () => {
   test("a secret too big for a scannable QR is refused before any key derivation", async () => {
     const { page } = await openApp();
     await page.getByLabel("Text to protect").fill("x".repeat(3000));
+    // Records a derivation even if it has finished and gone by the time the test looks.
+    // Watches the encrypt panel, not the body: the inlined script itself contains these words.
+    await page.locator("#panel-encrypt").evaluate((panel) => {
+      new MutationObserver(() => {
+        if (panel.textContent?.includes("Deriving the key")) {
+          Object.assign(window, { derived: true });
+        }
+      }).observe(panel, { childList: true, subtree: true });
+    });
     await page.getByRole("button", { name: "Encrypt", exact: true }).click();
     await page
       .locator("#panel-encrypt .notice-error", { hasText: /too (dense|large)/ })
       .waitFor({ timeout: 5000 });
-    expect(await page.getByText("Deriving the key").count()).toBe(0);
+    expect(await page.evaluate(() => "derived" in window)).toBe(false);
     expect(await page.locator(".words li").count()).toBe(0);
     await page.close();
   });
@@ -820,6 +829,17 @@ describe("round-4 review fixes", () => {
     await page.close();
   }, 240_000);
 
+  test("switching from share cards to one passphrase does not promise new cards", async () => {
+    const { page } = await openApp();
+    await encryptViaUi(page, { secret: "cards", handling: "shares", threshold: 2, total: 3 });
+    await page.getByLabel("What to do with it").selectOption("separate");
+    await page.getByRole("button", { name: "Encrypt", exact: true }).click();
+    await page
+      .getByRole("button", { name: /NEW passphrase; destroy the old share cards/ })
+      .waitFor();
+    await page.close();
+  }, 120_000);
+
   test("start over during a replacement stays cleared, label included", async () => {
     const { page } = await openApp();
     await encryptViaUi(page, { secret: "gone", label: "old label" });
@@ -899,6 +919,7 @@ describe("round-4 review fixes", () => {
     await page.getByRole("button", { name: "Decrypt", exact: true }).click();
     await page.getByText("see the note under the passphrase").waitFor({ timeout: 120_000 });
     await page.getByPlaceholder("The passphrase words").fill(words.join(" "));
+    expect(await page.getByText("see the note under the passphrase").count()).toBe(0);
     expect(await page.getByText("zzzwrong").count()).toBe(0);
 
     await page.getByRole("button", { name: "Clear everything" }).click();
