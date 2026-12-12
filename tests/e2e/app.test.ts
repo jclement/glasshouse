@@ -451,6 +451,38 @@ describe("split passphrase", () => {
   }, 300_000);
 });
 
+describe("the top menu", () => {
+  test("every tab stays readable at rest, hovered and selected", async () => {
+    const { page } = await openApp();
+    /** WCAG contrast of a tab's text against what is actually painted behind it. */
+    const contrast = (name: string) =>
+      page.getByRole("tab", { name }).evaluate((tab) => {
+        const rgba = (value: string) => (value.match(/[\d.]+/g) ?? []).map(Number);
+        const under = rgba(getComputedStyle(tab.closest(".topbar") as Element).backgroundColor);
+        const [r = 0, g = 0, b = 0, a = 1] = rgba(getComputedStyle(tab).backgroundColor);
+        const behind = [r, g, b].map((c, i) => c * a + (under[i] ?? 0) * (1 - a));
+        const luminance = (channels: number[]) =>
+          channels.slice(0, 3).reduce((sum, channel, i) => {
+            const s = channel / 255;
+            const linear = s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+            return sum + linear * ([0.2126, 0.7152, 0.0722][i] ?? 0);
+          }, 0);
+        const [x, y] = [luminance(rgba(getComputedStyle(tab).color)), luminance(behind)];
+        return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+      });
+    for (const selected of ["Encrypt", "Decrypt", "Verify"]) {
+      await page.getByRole("tab", { name: selected }).click();
+      for (const name of ["Encrypt", "Decrypt", "Verify"]) {
+        await page.mouse.move(0, 500);
+        expect(await contrast(name)).toBeGreaterThan(4.5);
+        await page.getByRole("tab", { name }).hover();
+        expect(await contrast(name)).toBeGreaterThan(4.5);
+      }
+    }
+    await page.close();
+  });
+});
+
 describe("viewport", () => {
   test("no horizontal scroll at phone width on every tab", async () => {
     const { page } = await openApp(APP_URL, { viewport: { width: 375, height: 800 } });

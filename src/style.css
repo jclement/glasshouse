@@ -99,8 +99,8 @@ a {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 40px;
-  padding: 0 12px;
+  min-height: 46px;
+  padding: 0 14px;
   background: #0b1220;
   color: #f9fafb;
   position: sticky;
@@ -117,27 +117,37 @@ a {
 }
 .tabs {
   display: flex;
-  gap: 2px;
-  margin-left: 12px;
+  gap: 4px;
+  margin-left: 16px;
   flex: 1;
 }
-.tabs button {
+/*
+ * The selectors carry [aria-selected] so that they outrank the generic button rules further down:
+ * a plain ".tabs button:hover" ties with them, loses, and paints light grey under white text.
+ */
+.tabs button[aria-selected] {
   background: transparent;
-  color: #d1d5db;
+  color: #cbd5e1;
   border: 0;
-  border-bottom: 2px solid transparent;
-  padding: 10px 12px;
-  min-height: 40px;
+  border-radius: 999px;
+  padding: 0 16px;
+  min-height: 30px;
+  font-weight: 500;
   cursor: pointer;
-  font: inherit;
 }
-.tabs button:hover {
-  color: #fff;
-  background: rgba(255, 255, 255, 0.08);
+.tabs button[aria-selected="false"]:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
 }
-.tabs button[aria-selected="true"] {
-  color: #fff;
-  border-bottom-color: #60a5fa;
+.tabs button[aria-selected="true"],
+.tabs button[aria-selected="true"]:hover {
+  background: #f9fafb;
+  color: #0b1220;
+  font-weight: 600;
+}
+.tabs button[aria-selected]:focus-visible {
+  outline: 2px solid #60a5fa;
+  outline-offset: 2px;
 }
 
 .pill {
@@ -175,10 +185,11 @@ a {
   .tabs {
     order: 3;
     width: 100%;
-    margin-left: 0;
+    margin: 4px 0 6px;
   }
-  .tabs button {
+  .tabs button[aria-selected] {
     flex: 1;
+    min-height: 34px;
   }
 }
 
