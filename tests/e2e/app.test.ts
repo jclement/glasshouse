@@ -806,7 +806,7 @@ describe("round-4 review fixes", () => {
     await page.getByRole("button", { name: "Encrypt", exact: true }).click();
     // Clicked and read in one step: the replacement can finish before a second round trip.
     const during = await page
-      .getByRole("button", { name: /NEW share cards: replace every one/ })
+      .getByRole("button", { name: /NEW share cards, which cannot be mixed/ })
       .evaluate((button) => {
         (button as HTMLButtonElement).click();
         const buttons = [...document.querySelectorAll("#panel-encrypt button")];
@@ -834,9 +834,10 @@ describe("round-4 review fixes", () => {
     await encryptViaUi(page, { secret: "cards", handling: "shares", threshold: 2, total: 3 });
     await page.getByLabel("What to do with it").selectOption("separate");
     await page.getByRole("button", { name: "Encrypt", exact: true }).click();
-    await page
-      .getByRole("button", { name: /NEW passphrase; destroy the old share cards/ })
-      .waitFor();
+    const armed = page.getByRole("button", { name: /Keep the old share cards/ });
+    await armed.waitFor();
+    // Nothing may tell a person to get rid of cards: they can be the only way into an old sheet.
+    expect(await armed.textContent()).not.toMatch(/destroy|throw|discard/i);
     await page.close();
   }, 120_000);
 

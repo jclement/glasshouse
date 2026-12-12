@@ -110,10 +110,13 @@ function formChanged(made: Settings, now: Settings): boolean {
 function renewWarning(hadShares: boolean, makesShares: boolean, dice: boolean): string {
   const words = dice ? "The same rolls give the same words" : "This makes a NEW passphrase";
   // Old and new share cards look alike and cannot be combined, even when the words are the same.
+  // Never say to get rid of the old ones: they may be the only way into a sheet already on paper.
   if (hadShares && makesShares) {
-    return "This makes a NEW sheet and NEW share cards: replace every one. Click again";
+    return "This makes a NEW sheet and NEW share cards, which cannot be mixed with the old. Click again";
   }
-  if (hadShares) return `${words}; destroy the old share cards. Click again to replace the sheet`;
+  if (hadShares) {
+    return `${words}. Keep the old share cards while you need the old sheet. Click again to replace it`;
+  }
   return `${words}. Click again to replace the sheet`;
 }
 
@@ -580,7 +583,7 @@ function showResult(output: HTMLElement, result: Result, startOver: () => void):
       ? "Write these words on a separate card or keep them in a password manager: not on the sheet, and not on the same printer."
       : settings.handling === "handwrite"
         ? "Write these words in the box at the bottom of the printed sheet, in order."
-        : `The passphrase is split into ${settings.total} shares (any ${settings.threshold} restore it). Hand out the share cards; do not keep this screen or the words. The sheet and the cards belong together: if you encrypt again, replace every one of them.`;
+        : `The passphrase is split into ${settings.total} shares (any ${settings.threshold} restore it). Hand out the share cards; do not keep this screen or the words. This sheet and these cards work only as a set: cards from another run cannot be mixed in.`;
 
   const confirmInput = h("input", {
     type: "text",
