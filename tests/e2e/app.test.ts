@@ -6,6 +6,9 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Browser, Page } from "playwright-core";
+import { encodeBase32 } from "../../src/core/base32.ts";
+import { encrypt } from "../../src/core/format.ts";
+import { correctPassphrase } from "../../src/core/words.ts";
 import {
   APP_URL,
   confirmPassphrase,
@@ -1028,4 +1031,190 @@ describe("round-4 review fixes", () => {
     ).toBe(true);
     await page.close();
   });
+});
+
+describe("from scan to passphrase", () => {
+  const PHONE = { width: 390, height: 664 };
+
+  /** Replaces the camera with a canvas that shows whatever picture `show` was last given. */
+  async function openWithCamera(): Promise<{ page: Page; show(png: string): Promise<void> }> {
+    const { page } = await openApp(APP_URL, {
+      viewport: PHONE,
+      before: (p) =>
+        p.addInitScript(() => {
+          const canvas = document.createElement("canvas");
+          canvas.width = 1000;
+          canvas.height = 1000;
+          const context = canvas.getContext("2d") as CanvasRenderingContext2D;
+          let picture: HTMLImageElement | null = null;
+          setInterval(() => {
+            context.fillStyle = "#fff";
+            context.fillRect(0, 0, 1000, 1000);
+            // The top of the page, where the QR code is, filling the frame.
+            if (picture)
+              context.drawImage(picture, 0, 0, picture.width, picture.width, 0, 0, 1000, 1000);
+          }, 50);
+          navigator.mediaDevices.getUserMedia = async () => {
+            const stream = canvas.captureStream(20);
+            Object.assign(window, { stream });
+            return stream;
+          };
+          Object.assign(window, {
+            show: async (data: string) => {
+              const image = new Image();
+              image.src = `data:image/png;base64,${data}`;
+              await image.decode();
+              picture = image;
+            },
+          });
+        }),
+    });
+    await page.getByRole("tab", { name: "Decrypt" }).click();
+    return {
+      page,
+      show: (png) =>
+        page.evaluate(
+          (data) => (window as unknown as { show(d: string): Promise<void> }).show(data),
+          readFileSync(png).toString("base64"),
+        ),
+    };
+  }
+
+  const cameraReleased = (page: Page) =>
+    page.evaluate(() =>
+      (window as unknown as { stream: MediaStream }).stream
+        .getTracks()
+        .every((track) => track.readyState === "ended"),
+    );
+  const focusedPlaceholder = (page: Page) =>
+    page.evaluate(() => document.activeElement?.getAttribute("placeholder") ?? null);
+  /** Fully on screen, and not underneath the sticky top bar. */
+  const inView = async (page: Page, locator: ReturnType<Page["locator"]>) => {
+    const box = await locator.boundingBox();
+    const bar = await page.locator(".topbar").boundingBox();
+    return (
+      box !== null &&
+      bar !== null &&
+      box.y >= bar.y + bar.height &&
+      box.y + box.height <= PHONE.height
+    );
+  };
+
+  /** One word typed with its first two letters swapped, chosen so that only one word is nearest. */
+  function withSlip(words: string[]): string[] | null {
+    for (const [i, word] of words.entries()) {
+      const slip = `${word[1]}${word[0]}${word.slice(2)}`;
+      const typed = words.with(i, slip);
+      if (correctPassphrase(typed.join(" ")).passphrase === words.join(" ")) return typed;
+    }
+    return null;
+  }
+
+  test("a camera scan on a phone closes the camera and brings up the passphrase box; a typo is corrected", async () => {
+    const { page: maker } = await openApp();
+    const { words } = await encryptViaUi(maker, { secret: "scan me" });
+    const out = tempDir();
+    const [png] = await pdfToPngs(await saveDownload(maker, "Download sheet PDF", out), out);
+
+    const { page, show } = await openWithCamera();
+    await page.getByRole("button", { name: "Scan with camera" }).click();
+    await page.getByRole("button", { name: "Stop camera" }).waitFor();
+    await show(png as string);
+
+    const said = page.getByText("Scanned. The sheet is in. Now type the passphrase words.");
+    await said.waitFor({ timeout: 20_000 });
+    const phrase = page.getByPlaceholder("The passphrase words");
+    expect(await focusedPlaceholder(page)).toBe("The passphrase words");
+    expect(await inView(page, said)).toBe(true);
+    expect(await inView(page, phrase)).toBe(true);
+    expect(await cameraReleased(page)).toBe(true);
+    expect(await page.locator("video").isVisible()).toBe(false);
+
+    const typed = withSlip(words);
+    if (!typed) throw new Error(`no correctable slip in ${words.join(" ")}`);
+    await phrase.fill(typed.join(" "));
+    // Masked: it says a correction will be tried, not which word or what it is near.
+    const hints = async () =>
+      (await page.locator("#panel-decrypt p.hint").allTextContents()).join(" ");
+    expect(await hints()).toContain("Decrypt will try the closest list words");
+    const slip = typed.find((word, i) => word !== words[i]) as string;
+    const meant = words.find((word, i) => word !== typed[i]) as string;
+    expect(await hints()).not.toContain(slip);
+    expect(await hints()).not.toContain(meant);
+    await phrase.press("Enter");
+    await page.locator("pre.secret").waitFor({ timeout: 120_000 });
+    expect(await page.locator("pre.secret").textContent()).toBe("scan me");
+    expect(await page.locator(".opened-with").textContent()).toContain(
+      "1 word not on the list was read as the closest list word",
+    );
+    expect(await page.locator(".opened-with").textContent()).not.toContain(meant);
+    expect(await said.count()).toBe(0);
+    await page.getByRole("button", { name: "Show", exact: true }).click();
+    expect(await hints()).toContain(`${slip} (${meant}?)`);
+    await Promise.all([maker.close(), page.close()]);
+  }, 300_000);
+
+  test("opening the sheet's link on a phone, and a photo, also land on the passphrase box", async () => {
+    const { page: maker } = await openApp();
+    await encryptViaUi(maker, { secret: "link me" });
+    const out = tempDir();
+    const [png] = await pdfToPngs(await saveDownload(maker, "Download sheet PDF", out), out);
+    const link = (await decodeQrFromPng(browser, png as string)) as string;
+
+    const { page: linked } = await openApp(localLink(link), { viewport: PHONE });
+    await linked.getByText("QR code read. The sheet is in.").waitFor();
+    expect(await focusedPlaceholder(linked)).toBe("The passphrase words");
+    expect(await inView(linked, linked.getByText("QR code read."))).toBe(true);
+    expect(await inView(linked, linked.getByPlaceholder("The passphrase words"))).toBe(true);
+
+    const { page: photo } = await openWithCamera();
+    await photo.locator('input[type="file"]').setInputFiles(png as string);
+    await photo.getByText("Photo read. The sheet is in.").waitFor();
+    expect(await inView(photo, photo.getByPlaceholder("The passphrase words"))).toBe(true);
+    await Promise.all([maker.close(), linked.close(), photo.close()]);
+  }, 300_000);
+
+  test("share cards: the camera stays on between cards, ignores the sheet, and ends at Decrypt", async () => {
+    const { page: maker } = await openApp();
+    await encryptViaUi(maker, { secret: "cards", handling: "shares", threshold: 2, total: 3 });
+    const png = async (button: string) => {
+      const out = tempDir();
+      return (await pdfToPngs(await saveDownload(maker, button, out), out))[0] as string;
+    };
+    const sheet = await png("Download sheet PDF");
+    const one = await png("Share 1 PDF");
+    const three = await png("Share 3 PDF");
+
+    const { page, show } = await openWithCamera();
+    await show(sheet);
+    await page.getByRole("button", { name: "Scan with camera" }).click();
+    await page.getByText("Scanned. The sheet is in.").waitFor({ timeout: 20_000 });
+    // The sheet is still in front of the camera when the cards are asked for.
+    await page.getByRole("button", { name: "Scan share cards" }).click();
+    await page.getByText("That is the sheet. Hold up a share card.").waitFor({ timeout: 20_000 });
+    expect(await cameraReleased(page)).toBe(false);
+    await show(one);
+    await page.getByText("Now hold up the next share card.").waitFor({ timeout: 20_000 });
+    expect(await cameraReleased(page)).toBe(false);
+    await show(three);
+    await page.getByText("The share cards gave the passphrase. Press Decrypt.").waitFor({
+      timeout: 20_000,
+    });
+    expect(await cameraReleased(page)).toBe(true);
+    const button = page.getByRole("button", { name: "Decrypt", exact: true });
+    expect(await inView(page, button)).toBe(true);
+    expect(await button.evaluate((element) => element === document.activeElement)).toBe(true);
+    expect(await decryptViaUi(page, null)).toBe("cards");
+    await Promise.all([maker.close(), page.close()]);
+  }, 300_000);
+
+  test("a corrected guess that is wrong still lets the words as typed open the sheet", async () => {
+    // Made outside the app, with a word that is not on the list but is one slip from one that is.
+    const phrase = "abacus abdomne zoom";
+    const payload = await encrypt("off the list", phrase, { kdf: { logN: 12, r: 8, p: 1 } });
+    const { page } = await openApp(`${APP_URL}#${encodeBase32(payload)}`);
+    expect(await decryptViaUi(page, [phrase])).toBe("off the list");
+    expect(await page.locator(".opened-with").textContent()).toBe("Opened with the typed words.");
+    await page.close();
+  }, 60_000);
 });

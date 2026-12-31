@@ -125,3 +125,73 @@ export function unknownWords(passphrase: string): string[] {
   if (normalized === "") return [];
   return normalized.split(" ").filter((word) => !wordSet.has(word));
 }
+
+/** Swapped neighbours, a missing, extra or wrong letter each cost one. */
+function editDistance(a: string, b: string): number {
+  const rows = [Array.from({ length: b.length + 1 }, (_, j) => j)];
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) {
+      const at = (r: number, c: number) => rows[r]?.[c] ?? 0;
+      let best = Math.min(
+        at(i - 1, j) + 1,
+        (row[j - 1] ?? 0) + 1,
+        at(i - 1, j - 1) + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        best = Math.min(best, at(i - 2, j - 2) + 1);
+      }
+      row.push(best);
+    }
+    rows.push(row);
+  }
+  return rows[a.length]?.[b.length] ?? 0;
+}
+
+/** The list words nearest to a mistyped one: one slip away, or two if the word is long enough. */
+function closestWords(word: string): string[] {
+  const limit = word.length >= 6 ? 2 : 1;
+  let nearest = limit;
+  let found: string[] = [];
+  for (const candidate of WORDLIST) {
+    if (Math.abs(candidate.length - word.length) > nearest) continue;
+    const distance = editDistance(word, candidate);
+    if (distance > nearest) continue;
+    if (distance < nearest) found = [];
+    nearest = distance;
+    found.push(candidate);
+  }
+  return found;
+}
+
+export interface Correction {
+  typed: string;
+  /** The nearest list words. Exactly one means it can be corrected without asking. */
+  candidates: string[];
+}
+
+export interface Corrected {
+  corrections: Correction[];
+  /** The passphrase with every unknown word replaced, or null if any has no single nearest word. */
+  passphrase: string | null;
+}
+
+/**
+ * Suggests list words for the ones that are not on the list. This is a convenience for the person
+ * typing and deliberately NOT part of `normalizePassphrase`, which defines the key: a suggestion
+ * is only ever another passphrase to try, and the cipher's tag decides whether it was right.
+ */
+export function correctPassphrase(input: string): Corrected {
+  const words = normalizePassphrase(input).split(" ");
+  // No sheet has more words than this; without a ceiling a pasted page would stall the browser.
+  if (words.length > MAX_WORDS) return { corrections: [], passphrase: null };
+  const corrections: Correction[] = [];
+  const fixed = words.map((word) => {
+    if (word === "" || wordSet.has(word)) return word;
+    const candidates = closestWords(word);
+    corrections.push({ typed: word, candidates });
+    return candidates.length === 1 ? candidates[0] : null;
+  });
+  const usable = corrections.length > 0 && !fixed.includes(null);
+  return { corrections, passphrase: usable ? fixed.join(" ") : null };
+}

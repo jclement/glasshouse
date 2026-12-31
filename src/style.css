@@ -226,6 +226,10 @@ main {
   padding: 12px;
   margin-bottom: 12px;
 }
+/* Scrolled to by the page: keep the heading clear of the sticky top bar (two rows on a phone). */
+.card.step {
+  scroll-margin-top: 100px;
+}
 .card-sub {
   border-top: 1px solid var(--color-border);
   margin-top: 10px;

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   BITS_PER_WORD,
+  correctPassphrase,
   DiceError,
   generateWords,
   normalizePassphrase,
@@ -127,5 +128,66 @@ describe("normalization", () => {
   });
   test("flags words not on the list", () => {
     expect(unknownWords("abacus abdomne zoom")).toEqual(["abdomne"]);
+  });
+});
+
+describe("correcting typos", () => {
+  const candidatesFor = (word: string) => correctPassphrase(word).corrections[0]?.candidates;
+
+  test("a swapped, missing, extra or wrong letter leads back to the list word", () => {
+    for (const typed of ["abdomne", "abdmen", "abdommen", "abdomin"]) {
+      expect(correctPassphrase(`abacus ${typed} zoom`)).toEqual({
+        corrections: [{ typed, candidates: ["abdomen"] }],
+        passphrase: "abacus abdomen zoom",
+      });
+    }
+  });
+
+  test("words on the list are never changed or questioned", () => {
+    for (let i = 0; i < 100; i++) {
+      const phrase = generateWords(8).join(" ");
+      expect(correctPassphrase(phrase)).toEqual({ corrections: [], passphrase: null });
+    }
+  });
+
+  test("two equally near words are offered, never chosen between", () => {
+    const result = correctPassphrase("abacus vowt");
+    expect(result.corrections[0]?.candidates.length).not.toBe(1);
+    expect(result.passphrase).toBeNull();
+  });
+
+  test("one hopeless word means no corrected passphrase, even if another could be fixed", () => {
+    const { corrections, passphrase } = correctPassphrase("abdomne zzzzzzzzzz");
+    expect(corrections.map((c) => c.candidates)).toEqual([["abdomen"], []]);
+    expect(passphrase).toBeNull();
+  });
+
+  test("the key text itself is not corrected: that is the file format", () => {
+    expect(normalizePassphrase("abacus abdomne")).toBe("abacus abdomne");
+  });
+
+  test("empty and oversized input is left alone", () => {
+    expect(correctPassphrase("")).toEqual({ corrections: [], passphrase: null });
+    expect(correctPassphrase("abdomne ".repeat(13)).corrections).toEqual([]);
+  });
+
+  test("most single slips have one nearest word, and the right one is always among the nearest at one slip", () => {
+    // Deterministic: drop the middle letter of every 25th word of five letters or more.
+    let single = 0;
+    let total = 0;
+    for (let i = 0; i < WORDLIST.length; i += 25) {
+      const word = WORDLIST[i] ?? "";
+      if (word.length < 5 || word.includes("-")) continue;
+      const middle = word.length >> 1;
+      const slip = word.slice(0, middle) + word.slice(middle + 1);
+      const candidates = candidatesFor(slip);
+      if (!candidates) continue; // the slip happens to be another list word
+      total++;
+      expect(candidates).toContain(word);
+      if (candidates.length === 1) single++;
+    }
+    expect(total).toBeGreaterThan(200);
+    // A missing letter is the hardest slip (about 75%); over all kinds of slip it is nearer 87%.
+    expect(single / total).toBeGreaterThan(0.7);
   });
 });
