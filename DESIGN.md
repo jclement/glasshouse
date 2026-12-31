@@ -18,6 +18,7 @@ src/
     format.ts        the encrypted payload (scrypt + XChaCha20-Poly1305)
     base32.ts        Crockford base32 + per-line checksums (printed text format)
     words.ts         EFF Diceware: generation, dice input, passphrase normalization
+    attempt.ts       which readings of a mistyped passphrase to try, in order
     shamir.ts        GF(256) secret sharing + share container
     input.ts         pasted/typed/scanned text -> sheet or share
     qr.ts            QR build (mixed segments), density bands, rasterize for self-check
@@ -138,13 +139,16 @@ passphrase without the app.
 18. **A read sheet goes straight to the passphrase.** However it arrived (camera, photo, the QR code's
     link, typing), the page closes the camera, says so beside the passphrase box, and scrolls to and
     focuses that box, which on a phone is otherwise below the fold. Part-way through share cards the
-    camera stays on for the next card. (iOS does not open the keyboard until the box is tapped: the
+    camera stays on for the next card, and a scan that lands while the person is typing in the box
+    above does not take the cursor. (iOS does not open the keyboard until the box is tapped: the
     page may focus it, not summon the keyboard.)
 19. **Typos are corrected by trying, not by redefining.** `normalizePassphrase` is the format and never
-    corrects anything. If a typed word is not on the list and exactly one list word is nearest (one
-    slip, or two for words of six letters or more), Decrypt tries that reading first and then the words as typed, so
-    a passphrase that is not from the list still works. Several equally near words are named for the
-    person to choose, only while the passphrase is shown. The list is public and each try costs a
+    corrects anything. If every typed word that is not on the list has exactly one nearest list word
+    (one slip away, or two for words of six letters or more), Decrypt tries that reading first and
+    then the words as typed (`attempt.ts`), so a passphrase that is not from the list still works.
+    If any unknown word has none or several, nothing is corrected; up to four equally near words are
+    named for the person to choose from, only while the passphrase is shown. Phrases over twelve
+    words get no suggestions. The list is public and each try costs a
     full key derivation, so this gives an attacker nothing; the authentication tag decides whether a
     guess was right. The result says a correction was made, because the written copy may be wrong.
     A slip that lands on another list word cannot be seen (about 1 in 200 single-letter slips), and

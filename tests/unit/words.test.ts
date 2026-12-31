@@ -151,9 +151,10 @@ describe("correcting typos", () => {
   });
 
   test("two equally near words are offered, never chosen between", () => {
-    const result = correctPassphrase("abacus vowt");
-    expect(result.corrections[0]?.candidates.length).not.toBe(1);
-    expect(result.passphrase).toBeNull();
+    const { corrections, passphrase } = correctPassphrase("abacus vowe");
+    expect(corrections[0]?.typed).toBe("vowe");
+    expect([...(corrections[0]?.candidates ?? [])].sort()).toEqual(["vowed", "vowel"]);
+    expect(passphrase).toBeNull();
   });
 
   test("one hopeless word means no corrected passphrase, even if another could be fixed", () => {

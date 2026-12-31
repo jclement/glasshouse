@@ -1217,4 +1217,84 @@ describe("from scan to passphrase", () => {
     expect(await page.locator(".opened-with").textContent()).toBe("Opened with the typed words.");
     await page.close();
   }, 60_000);
+
+  test("a scan that lands while someone is typing a card does not take the cursor", async () => {
+    const { page: maker } = await openApp();
+    await encryptViaUi(maker, { secret: "typing" });
+    const out = tempDir();
+    const [png] = await pdfToPngs(await saveDownload(maker, "Download sheet PDF", out), out);
+    const { page, show } = await openWithCamera();
+    await page.getByRole("button", { name: "Scan with camera" }).click();
+    await page.getByRole("button", { name: "Stop camera" }).waitFor();
+    const box = page.getByPlaceholder(/Paste the link/);
+    await box.click();
+    await page.keyboard.type("01/09 AB");
+    await show(png as string);
+    await page.getByText("Scanned. The sheet is in.").waitFor({ timeout: 20_000 });
+    await page.keyboard.type("CD");
+    expect(await box.inputValue()).toBe("01/09 ABCD");
+    expect(await page.getByPlaceholder("The passphrase words").inputValue()).toBe("");
+    await Promise.all([maker.close(), page.close()]);
+  }, 120_000);
+
+  test("a camera still starting when the sheet arrives another way is released, even if playback hangs", async () => {
+    const payload = await encrypt("late", "abacus zoom", { kdf: { logN: 12, r: 8, p: 1 } });
+    const { page } = await openWithCamera();
+    await page.evaluate(() => {
+      HTMLMediaElement.prototype.play = () => new Promise(() => {});
+    });
+    await page.getByRole("button", { name: "Scan with camera" }).click();
+    await page.waitForFunction(() => "stream" in window);
+    expect(await cameraReleased(page)).toBe(false);
+    await page.getByPlaceholder(/Paste the link/).fill(encodeBase32(payload));
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await page.getByText("Now type the passphrase words.").waitFor();
+    expect(await cameraReleased(page)).toBe(true);
+    // And the button works again rather than waiting on the start that never finished.
+    expect(await page.getByRole("button", { name: "Scan with camera" }).isEnabled()).toBe(true);
+    await page.close();
+  }, 60_000);
+
+  test("a card from another sheet's set is called out, and the advice leaves with the cards", async () => {
+    const { page: maker } = await openApp();
+    await encryptViaUi(maker, { secret: "set A", handling: "shares", threshold: 2, total: 3 });
+    const out = tempDir();
+    const [card] = await pdfToPngs(await saveDownload(maker, "Share 1 PDF", out), out);
+    const { page: other } = await openApp();
+    await encryptViaUi(other, { secret: "sheet B" });
+    const outB = tempDir();
+    const [sheetB] = await pdfToPngs(await saveDownload(other, "Download sheet PDF", outB), outB);
+
+    const { page, show } = await openWithCamera();
+    await show(card as string);
+    await page.getByRole("button", { name: "Scan with camera" }).click();
+    await page
+      .getByText("Now scan the sheet, or the next share card.")
+      .waitFor({ timeout: 20_000 });
+    await show(sheetB as string);
+    await page.getByText("belong to a different sheet").first().waitFor({ timeout: 20_000 });
+    expect(await page.getByText("hold up the next share card").count()).toBe(0);
+    await page.getByRole("button", { name: "Remove shares" }).click();
+    expect(await page.getByText("belong to a different sheet").count()).toBe(0);
+    expect(await page.getByText("Now type the passphrase words.").count()).toBe(1);
+    await Promise.all([maker.close(), other.close(), page.close()]);
+  }, 300_000);
+
+  test("Clear during the first of two attempts shows nothing and leaves the tab usable", async () => {
+    const payload = await encrypt("cleared", "abacus abdomen zoom");
+    const link = encodeBase32(payload);
+    const { page } = await openApp(`${APP_URL}#${link}`);
+    await page.getByPlaceholder("The passphrase words").fill("abacus abdomne zoom");
+    await page.getByRole("button", { name: "Decrypt", exact: true }).click();
+    await page.getByText("Deriving the key").waitFor();
+    await page.getByRole("button", { name: "Clear everything" }).click();
+    await page.getByPlaceholder("The passphrase words").and(page.locator(":enabled")).waitFor({
+      timeout: 60_000,
+    });
+    expect(await page.locator("pre.secret").count()).toBe(0);
+    await page.getByPlaceholder(/Paste the link/).fill(link);
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    expect(await decryptViaUi(page, ["abacus", "abdomen", "zoom"])).toBe("cleared");
+    await page.close();
+  }, 120_000);
 });

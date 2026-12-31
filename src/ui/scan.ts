@@ -47,23 +47,32 @@ export interface CameraScan {
 
 /**
  * Starts the camera in `video` and calls `onCode` for each distinct QR code seen. The caller
- * decides when to stop; the camera is released on stop().
+ * decides when to stop; the camera is released on stop(), and at once if `signal` aborts while it
+ * is still starting (which can wait a long time on a permission prompt or on playback).
  */
 export async function startCamera(
   video: HTMLVideoElement,
+  signal: AbortSignal,
   onCode: (text: string) => void,
 ): Promise<CameraScan> {
   const stream = await navigator.mediaDevices.getUserMedia({
     video: { facingMode: "environment" },
     audio: false,
   });
-  video.srcObject = stream;
-  try {
-    await video.play();
-  } catch (error) {
-    // Autoplay can be refused after permission was granted: release the camera before failing.
+  const release = () => {
     for (const track of stream.getTracks()) track.stop();
     video.srcObject = null;
+  };
+  try {
+    signal.throwIfAborted();
+    video.srcObject = stream;
+    const aborted = new Promise<never>((_, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+    await Promise.race([video.play(), aborted]);
+  } catch (error) {
+    // Cancelled, or autoplay was refused after permission was granted: release before failing.
+    release();
     throw error;
   }
 
@@ -114,8 +123,7 @@ export async function startCamera(
     },
     stop() {
       running = false;
-      for (const track of stream.getTracks()) track.stop();
-      video.srcObject = null;
+      release();
     },
   };
 }
