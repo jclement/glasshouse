@@ -1255,6 +1255,34 @@ describe("from scan to passphrase", () => {
     await page.close();
   }, 60_000);
 
+  test("a camera allowed only after Clear is never played, and scanning can start again", async () => {
+    const { page } = await openWithCamera();
+    await page.evaluate(() => {
+      const real = navigator.mediaDevices.getUserMedia;
+      const play = HTMLMediaElement.prototype.play;
+      Object.assign(window, { plays: 0 });
+      HTMLMediaElement.prototype.play = function () {
+        (window as unknown as { plays: number }).plays++;
+        return play.call(this);
+      };
+      navigator.mediaDevices.getUserMedia = async (constraints) => {
+        await new Promise<void>((resolve) => Object.assign(window, { allow: resolve }));
+        return real.call(navigator.mediaDevices, constraints);
+      };
+    });
+    const scan = page.getByRole("button", { name: "Scan with camera" });
+    await scan.click();
+    await page.getByRole("button", { name: "Clear everything" }).click();
+    await page.evaluate(() => (window as unknown as { allow(): void }).allow());
+    await scan.and(page.locator(":enabled")).waitFor();
+    expect(await cameraReleased(page)).toBe(true);
+    expect(await page.evaluate(() => (window as unknown as { plays: number }).plays)).toBe(0);
+    await scan.click();
+    await page.evaluate(() => (window as unknown as { allow(): void }).allow());
+    await page.getByRole("button", { name: "Stop camera" }).waitFor();
+    await page.close();
+  }, 60_000);
+
   test("a card from another sheet's set is called out, and the advice leaves with the cards", async () => {
     const { page: maker } = await openApp();
     await encryptViaUi(maker, { secret: "set A", handling: "shares", threshold: 2, total: 3 });
@@ -1274,6 +1302,19 @@ describe("from scan to passphrase", () => {
     await show(sheetB as string);
     await page.getByText("belong to a different sheet").first().waitFor({ timeout: 20_000 });
     expect(await page.getByText("hold up the next share card").count()).toBe(0);
+    await page.getByRole("button", { name: "Remove shares" }).click();
+    expect(await page.getByText("belong to a different sheet").count()).toBe(0);
+
+    // The other way round, with the sheet coming back into view after the wrong card.
+    await page.getByRole("button", { name: "Scan share cards" }).click();
+    await page.getByText("That is the sheet. Hold up a share card.").waitFor({ timeout: 20_000 });
+    await show(card as string);
+    await page.getByText(/Scanned\. But the share cards belong/).waitFor({ timeout: 20_000 });
+    await show(sheetB as string);
+    await page.getByText(/That is the sheet\. But the share cards belong/).waitFor({
+      timeout: 20_000,
+    });
+    expect(await page.getByText(/[Hh]old up/).count()).toBe(0);
     await page.getByRole("button", { name: "Remove shares" }).click();
     expect(await page.getByText("belong to a different sheet").count()).toBe(0);
     expect(await page.getByText("Now type the passphrase words.").count()).toBe(1);

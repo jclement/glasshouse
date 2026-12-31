@@ -355,8 +355,18 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
       return false;
     }
   };
-  const askCamera = (kind: "ok" | "info" | "warn", text: string) => {
-    scanPrompt = notice(kind, text);
+  /** While the camera stays on: what it just read, and what to hold up (or put right) next. */
+  const askForNext = (read: string) => {
+    const next = sheet ? nextInstruction(sharePassphrase(), sheet) : null;
+    const wanted = !sheet
+      ? "Now scan the sheet, or the next share card."
+      : shares.size === 0
+        ? "Hold up a share card."
+        : "Now hold up the next share card.";
+    scanPrompt =
+      next?.kind === "warn"
+        ? notice("warn", `${read} ${next.text}`)
+        : notice("ok", `${read} ${wanted}`);
     replace(inputMessage, scanPrompt);
   };
   const stopCamera = () => {
@@ -382,21 +392,13 @@ export function mountDecrypt(root: HTMLElement): DecryptTab {
         // The sheet is often still in view when "Scan share cards" is pressed; loading it again
         // would close the camera before a card could be held up.
         if (generation === scanGeneration && forCards && isLoadedSheet(code)) {
-          askCamera("info", "That is the sheet. Hold up a share card.");
+          askForNext("That is the sheet.");
           return;
         }
         // add() stops the camera, and so moves the generation on, once there is nothing left to scan.
         if (generation !== scanGeneration || !add(code, "camera")) return;
         if (generation !== scanGeneration) return;
-        const next = sheet ? nextInstruction(sharePassphrase(), sheet) : null;
-        askCamera(
-          next?.kind === "warn" ? "warn" : "ok",
-          next?.kind === "warn"
-            ? `Scanned. ${next.text}`
-            : sheet
-              ? "Scanned. Now hold up the next share card."
-              : "Scanned. Now scan the sheet, or the next share card.",
-        );
+        askForNext("Scanned.");
       });
       // Stopped, cleared or hidden while permission was pending: give the camera straight back.
       if (generation !== scanGeneration) {

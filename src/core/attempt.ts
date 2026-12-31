@@ -19,17 +19,17 @@ export async function openTyped(
   typed: string,
   onProgress: Progress,
   cancelled: () => boolean,
-  open: typeof decrypt = decrypt,
+  attempt: typeof decrypt = decrypt,
 ): Promise<Opened | null> {
   const { corrections, passphrase } = correctPassphrase(typed);
-  if (passphrase === null) return { text: await open(payload, typed, onProgress), corrected: 0 };
+  if (passphrase === null) return { text: await attempt(payload, typed, onProgress), corrected: 0 };
   try {
-    const text = await open(payload, passphrase, (done) => onProgress(done / 2));
+    const text = await attempt(payload, passphrase, (done) => onProgress(done / 2));
     return { text, corrected: corrections.length };
   } catch (error) {
     if (!(error instanceof CryptError && error.kind === "auth")) throw error;
   }
   if (cancelled()) return null;
-  const text = await open(payload, typed, (done) => onProgress(0.5 + done / 2));
+  const text = await attempt(payload, typed, (done) => onProgress(0.5 + done / 2));
   return { text, corrected: 0 };
 }

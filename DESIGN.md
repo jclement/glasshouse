@@ -146,8 +146,9 @@ passphrase without the app.
     corrects anything. If every typed word that is not on the list has exactly one nearest list word
     (one slip away, or two for words of six letters or more), Decrypt tries that reading first and
     then the words as typed (`attempt.ts`), so a passphrase that is not from the list still works.
-    If any unknown word has none or several, nothing is corrected; up to four equally near words are
-    named for the person to choose from, only while the passphrase is shown. Phrases over twelve
+    If any unknown word has none or several, nothing is corrected. A tie of two to four words
+    is named for the person to choose from, only while the passphrase is shown; a larger tie names
+    just the typed word. Phrases over twelve
     words get no suggestions. The list is public and each try costs a
     full key derivation, so this gives an attacker nothing; the authentication tag decides whether a
     guess was right. The result says a correction was made, because the written copy may be wrong.
