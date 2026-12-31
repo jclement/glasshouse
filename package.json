@@ -1,6 +1,6 @@
 {
   "name": "glasshouse",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Encrypt a secret into a printable break-glass sheet: one self-contained HTML file, no network.",
   "type": "module",
